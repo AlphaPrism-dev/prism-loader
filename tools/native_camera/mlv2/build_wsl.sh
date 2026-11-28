@@ -1,17 +1,38 @@
 #!/bin/bash
-# Build Mod Loader v2 (shim + core). Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100]
+# Build Mod Loader v2. RX100M7 uses its released Phase B core.
+# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|rx100m7] [--phase-b-archive FILE]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+usage() {
+    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|rx100m7]"
+    echo "  rx100m7 selects DSC-RX100M7 1.00 (29110_03.2021050601) and requires --phase-b-archive FILE."
+}
+if [[ ${1:-} == --help ]]; then usage; exit 0; fi
+if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
 OUT=$1
 shift
 TARGET="${MLV2_TARGET:-ilce_6400}"
+phase_b_archive=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --target) TARGET="$2"; shift 2 ;;
         --target=*) TARGET="${1#*=}"; shift ;;
+        --phase-b-archive)
+            [[ $# -ge 2 && -n "$2" ]] || { echo "Missing --phase-b-archive file" >&2; exit 2; }
+            phase_b_archive="$2"; shift 2 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
+if [[ "$TARGET" == "rx100m7" ]]; then
+    if [[ -z "$phase_b_archive" ]]; then
+        echo "DSC-RX100M7 1.00 (29110_03.2021050601) requires --phase-b-archive FILE" >&2
+        exit 2
+    fi
+    exec python3 -m tools.native_camera.mlv2.rx100m7_core -- "$phase_b_archive" "$OUT"
+elif [[ -n "$phase_b_archive" ]]; then
+    echo "--phase-b-archive requires --target rx100m7" >&2
+    exit 2
+fi
 if [[ "$TARGET" == "a6400" ]]; then
     TARGET="ilce_6400"
 elif [[ "$TARGET" == "ilce_6100" ]]; then
