@@ -80,10 +80,18 @@ def decode(raw, op, request_id):
     return {'status':status,'flags':flags,'payload':raw[HEADER.size:HEADER.size+length], 'arg0':arg0,'arg1':arg1}
 
 
+def _validate_camera_path(path: str) -> bytes:
+    encoded = path.encode('utf-8')
+    if not path.startswith('/') or '\0' in path or not 0 < len(encoded) < 512 or '..' in path.split('/'):
+        raise ValueError('Expected a clean absolute camera path without ".." shorter than 512 bytes')
+    return encoded
+
+
 class Debugger:
-    def __init__(self, exchange):
+    def __init__(self, exchange, transport_name: str | None = None):
         self.exchange = exchange
         self.sequence = 0
+        self.transport_name = transport_name
 
     def request(self, op, payload=b'', arg0=0, arg1=0):
         self.sequence = (self.sequence + 1) & 0xffffffff
@@ -93,9 +101,7 @@ class Debugger:
         return result
 
     def read(self, path, offset=0, size=MAX_DATA):
-        encoded = path.encode('utf-8')
-        if not path.startswith('/') or '\0' in path or not 0 < len(encoded) < 512:
-            raise ValueError('Expected an absolute camera path shorter than 512 bytes')
+        encoded = _validate_camera_path(path)
         if not 0 < size <= MAX_DATA or not 0 <= offset <= 0x7fffffff-size:
             raise ValueError('Read range outside supported file bounds')
         return self.request(OP_READ,encoded,offset,size)['payload']
@@ -120,7 +126,8 @@ class Debugger:
         return result['payload']
 
     def push(self,path,data):
-        if not path.startswith('/') or '\0' in path or len(path.encode())>=512 or len(data)>1024*1024:
+        _validate_camera_path(path)
+        if len(data)>1024*1024:
             raise ValueError('Invalid camera upload path or file larger than 1 MiB')
         quoted=shlex.quote(path)
         # Camera BusyBox v1.13.4 omits the `printf` applet; `echo -ne '\xHH'` is compiled in.
@@ -318,7 +325,7 @@ def connect(transport='auto', host=None, port=4640, socket_path=None):
             raise ValueError('TCP transport requires --host or A6400_DEBUG_HOST')
         exchange = TcpExchange(target_host, port=port)
         try:
-            yield Debugger(exchange)
+            yield Debugger(exchange, transport_name='tcp')
         finally:
             exchange.close()
         return
@@ -333,7 +340,7 @@ def connect(transport='auto', host=None, port=4640, socket_path=None):
         else:
             with host_lock():
                 try:
-                    yield Debugger(exchange)
+                    yield Debugger(exchange, transport_name='winusb')
                 finally:
                     exchange.close()
             return
@@ -410,7 +417,7 @@ def connect_device():
         devices=devices or []
         if len(devices)!=1:
             raise RuntimeError(f'Expected one existing MSC/MTP camera; found {len(devices)}. No mode switch attempted.')
-        yield Debugger(NativeExchange(devices[0])), devices[0]
+        yield Debugger(NativeExchange(devices[0]), transport_name='extcmd'), devices[0]
 
 
 def sony_ptp_devices(driver):
@@ -474,16 +481,19 @@ def recover_to_msc(output=None, timeout=30, transport='auto'):
     until the gadget module implements the mode switch itself.
     """
     receipt = {'operation': 'recover_to_msc', 'transport': transport, 'steps': []}
+    resolved_transport = transport
     switched_in_band = False
     try:
         with connect(transport) as debugger:
+            resolved_transport = getattr(debugger, 'transport_name', None) or transport
+            receipt['resolved_transport'] = resolved_transport
             receipt['camera_side'] = debugger.recover()
             receipt['steps'].append({'camera_side': 'ok'})
     except Exception as exc:
         receipt['camera_side'] = 'unreachable'
         receipt['camera_side_error'] = f'{type(exc).__name__}: {exc}'
         receipt['steps'].append({'camera_side': 'unreachable'})
-    if transport != 'winusb':
+    if resolved_transport != 'winusb':
         try:
             with connect_device() as (debugger, device):
                 if hasattr(device, 'switchToMsc'):
