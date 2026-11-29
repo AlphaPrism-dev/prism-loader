@@ -362,17 +362,52 @@ def _ensure_pmca_path():
     return None
 
 
+def _native_msc_driver_selected():
+    """True when PMCA's default driver is the native macOS MSC driver, which hides libusb.
+
+    PMCA picks it whenever a Sony kext is installed under /Library/Extensions, even if
+    the kext is not loaded or does not work, and then never tries libusb.
+    """
+    if sys.platform != 'darwin':
+        return False
+    from pmca.usb.driver.osx import isMscDriverAvailable
+    return bool(isMscDriverAvailable())
+
+
+@contextlib.contextmanager
+def pmca_device_with_fallback(find_device):
+    """Yield the first truthy ``find_device(driver)`` result, or None if nothing is found.
+
+    ``find_device`` runs while its PMCA driver is open and must return the device (or a
+    truthy list of devices) found on it. Only the default driver is tried, except on macOS
+    with a Sony kext installed, where nothing found on the native driver is retried with
+    'libusb' after the first driver is closed. Errors from ``find_device`` or from the
+    caller's block propagate unchanged.
+    """
+    from pmca.commands.usb import importDriver
+    for name in (None, 'libusb') if _native_msc_driver_selected() else (None,):
+        with importDriver(name) as driver:
+            found = find_device(driver)
+            if found:
+                yield found
+                return
+    yield None
+
+
 @contextlib.contextmanager
 def connect_device():
     """Yield (Debugger, device) so a mode switch can use the same open session."""
     _ensure_pmca_path()
-    from pmca.commands.usb import importDriver,listDevices
+    from pmca.commands.usb import listDevices
     from pmca.usb.sony import SonyMscExtCmdDevice,SonyMtpExtCmdDevice
-    with host_lock(),importDriver(None) as driver:
+    def find(driver):
         devices=[d for d in listDevices(driver,True) if isinstance(d,(SonyMscExtCmdDevice,SonyMtpExtCmdDevice))]
         if not devices:
             time.sleep(.25)
             devices=[d for d in listDevices(driver,True) if isinstance(d,(SonyMscExtCmdDevice,SonyMtpExtCmdDevice))]
+        return devices
+    with host_lock(),pmca_device_with_fallback(find) as devices:
+        devices=devices or []
         if len(devices)!=1:
             raise RuntimeError(f'Expected one existing MSC/MTP camera; found {len(devices)}. No mode switch attempted.')
         yield Debugger(NativeExchange(devices[0])), devices[0]
@@ -408,13 +443,15 @@ def request_msc_switch():
 def wait_for_msc(timeout=30, poll=1.0):
     """Wait until the camera enumerates in mass storage mode (054c:0caa)."""
     _ensure_pmca_path()
-    from pmca.commands.usb import importDriver, listDevices
+    from pmca.commands.usb import listDevices
     from pmca.usb.sony import SonyMscExtCmdDevice
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        with importDriver(None) as driver:
-            devices = [d for d in listDevices(driver, True) if isinstance(d, SonyMscExtCmdDevice)]
-        if devices:
+        with pmca_device_with_fallback(
+            lambda driver: [d for d in listDevices(driver, True) if isinstance(d, SonyMscExtCmdDevice)]
+        ) as devices:
+            found = bool(devices)
+        if found:
             return True
         time.sleep(poll)
     return False
