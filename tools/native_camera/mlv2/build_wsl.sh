@@ -176,7 +176,8 @@ if [[ "$TARGET" == "ilce_7m3" ]]; then
         --submenu-item "Greeting:0:Hi|Hello|Hey" --submenu-item "Repeat:1:1x|2x|3x" \
         --out "$OUT/HelloOptions.mod" > /dev/null
     for f in "$OUT/shim.elf" "$OUT/core.elf" "$OUT/hello_mod.elf"; do
-        if arm-linux-gnueabi-objdump -d "$f" | grep -qE $'\t(vld[1-4]|vst[1-4]|vdup|vmov\\.i|vorr|veor|vadd\\.i)|[[:space:],{]q[0-9]+|[[:space:],{]d(1[6-9]|2[0-9]|3[01])\\b'; then
+        # Match the instruction column only. Address labels such as "d18:" are not NEON registers.
+        if arm-linux-gnueabi-objdump -d "$f" | awk -F'\t' 'NF>=3 {print $3}' | grep -qE $'(vld[1-4]|vst[1-4]|vdup|vmov\\.i|vorr|veor|vadd\\.i)|[[:space:],{]q[0-9]+|[[:space:],{]d(1[6-9]|2[0-9]|3[01])\\b'; then
             echo "NEON instruction in $f" >&2
             exit 1
         fi
