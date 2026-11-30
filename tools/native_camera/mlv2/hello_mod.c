@@ -29,6 +29,17 @@ static int hello_sc3(int n, int a, int b, int c) {
     return r0;
 }
 
+/* Last decimal digit without '%': gcc -Os lowers 'x % 10' to a __aeabi_idivmod call, and a SMOD v2
+ * mod links without libgcc. The empty asm keeps gcc from turning the loop back into a modulo
+ * (final value replacement). Callers pass submenu indices from __smod_bss (uint8_t, 0..255). */
+static char hello_digit(uint32_t v) {
+    while (v >= 10u) {
+        v -= 10u;
+        __asm__("" : "+r"(v));
+    }
+    return (char)('0' + v);
+}
+
 /* Append "<tag> <word>[ <a>,<b>]\n" to the log; a < 0 omits the numbers. */
 static void hello_log(const char *tag, const char *word, int a, int b) {
     static const char path[] = "/tmp_bt/mods/hello_a7m3.log";
@@ -40,9 +51,9 @@ static void hello_log(const char *tag, const char *word, int a, int b) {
     while (*word && n < 52u) buf[n++] = *word++;
     if (a >= 0) {
         buf[n++] = ' ';
-        buf[n++] = (char)('0' + (a % 10));
+        buf[n++] = hello_digit((uint32_t)a);
         buf[n++] = ',';
-        buf[n++] = (char)('0' + (b % 10));
+        buf[n++] = hello_digit((uint32_t)b);
     }
     buf[n++] = '\n';
     int fd = hello_sc3(5, (int)path, 0x441 /* O_WRONLY | O_CREAT | O_APPEND */, 0644);
