@@ -381,18 +381,31 @@ def _native_msc_driver_selected():
     return bool(isMscDriverAvailable())
 
 
+def _driver_candidates():
+    """Return ordered PMCA driver names for MSC/MTP discovery on the current OS."""
+    if sys.platform == 'win32':
+        # On Windows, importDriver(None) mixes native and libusb drivers in one
+        # UsbDriverList, so listDevices() still probes libusb even after Windows-MSC
+        # succeeds (raising NotImplementedError on USBSTOR-bound devices).
+        return ('native', 'libusb')
+    if _native_msc_driver_selected():
+        return (None, 'libusb')
+    return (None,)
+
+
 @contextlib.contextmanager
 def pmca_device_with_fallback(find_device):
     """Yield the first truthy ``find_device(driver)`` result, or None if nothing is found.
 
     ``find_device`` runs while its PMCA driver is open and must return the device (or a
-    truthy list of devices) found on it. Only the default driver is tried, except on macOS
-    with a Sony kext installed, where nothing found on the native driver is retried with
-    'libusb' after the first driver is closed. Errors from ``find_device`` or from the
-    caller's block propagate unchanged.
+    truthy list of devices) found on it. On Windows, ``'native'`` is tried first and
+    ``'libusb'`` is only opened if nothing is found, avoiding mixed-driver enumeration
+    errors on ``USBSTOR``/``WPD`` devices. On macOS with a Sony kext installed, nothing
+    found on the default driver is retried with ``'libusb'`` after closing the first
+    driver. Errors from ``find_device`` or from the caller's block propagate unchanged.
     """
     from pmca.commands.usb import importDriver
-    for name in (None, 'libusb') if _native_msc_driver_selected() else (None,):
+    for name in _driver_candidates():
         with importDriver(name) as driver:
             found = find_device(driver)
             if found:
