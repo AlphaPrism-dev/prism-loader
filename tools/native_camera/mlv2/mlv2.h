@@ -28,8 +28,8 @@
 #elif defined(MLV2_TARGET_A7C)
 #define MLV2_REF_VIEW_BASE    0x155e6000u
 #define MLV2_REF_TESTCMD_BASE 0x05660000u
-#define MLV2_SET_TEXT_OFF     0x181c44u
-#define MLV2_SET_MODE_OFF     0x188b3cu
+#define MLV2_SET_TEXT_OFF     0x181c84u   /* GEN_Label::setTextDirect@plt (Thumb veneer) */
+#define MLV2_SET_MODE_OFF     0x188b7cu   /* ux::wgtsys::Widget::setMode@plt (Thumb veneer) */
 #define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xd9e550u)
 #define MLV2_REF_SHIM_ADDR    0x05662800u
 #else
