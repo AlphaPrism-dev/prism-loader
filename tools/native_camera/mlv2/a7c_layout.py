@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 
+from tools.research.elf32_lite import Elf32Image
+
 VIEWUNIFIED2_SHA256 = '1e524d4e97e6f0a1fc45e45dbbabec2f5d1a84d59d27e2d22e76f5fad73e2abe'
 LIBOBJ_SHA256 = 'ac07a5dfb140381bf95813a76794d83437726231a740928e590be8d4ea5dfdbd'
 IM_ELF_SHA256 = 'fca372d437333271f5d21c880768c02a99509bcc2629e3ba00122fb7a9f716af'
@@ -25,12 +27,12 @@ CAVE = {
 
 CONSTANTS = {
     'SET_TEXT': {
-        'a7c': 0x181c44,
+        'a7c': 0x181c84,
         'a6400': 0x14f6d0,
         'symbol': '_ZN9GEN_Label13setTextDirectEPKc',
     },
     'SET_MODE': {
-        'a7c': 0x188b3c,
+        'a7c': 0x188b7c,
         'a6400': 0x155a68,
         'symbol': '_ZN2ux6wgtsys6Widget7setModeENS1_10WidgetModeE',
     },
@@ -154,11 +156,19 @@ def verify(image: bytes, expect_sha256: str | None = VIEWUNIFIED2_SHA256) -> dic
             'signal': signal,
             'trap_after': row['replay'],
         }
+    # Every Thumb-veneered PLT entry starts with the same 4 bytes, so the prefix alone cannot
+    # tell one import from another: the entry must also resolve to the expected symbol.
+    plt = Elf32Image(image).plt_map()
     for name, row in CONSTANTS.items():
         stub = image[row['a7c']:row['a7c'] + 4]
         if stub != PLT_STUB_PREFIX:
             raise LayoutMismatch(
                 f'{name}: +{row["a7c"]:#x} is {stub.hex()}, expected a PLT stub {PLT_STUB_PREFIX.hex()}'
+            )
+        imported = plt.get(row['a7c'])
+        if imported != row['symbol']:
+            raise LayoutMismatch(
+                f'{name}: the PLT entry at +{row["a7c"]:#x} imports {imported}, expected {row["symbol"]}'
             )
         out[name] = {'offset': row['a7c'], 'symbol': row['symbol'], 'kind': 'plt'}
     prefix_hits = []
