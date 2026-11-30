@@ -190,13 +190,24 @@ class Camera:
         m.reg_write(A.UC_ARM_REG_R0, res & 0xFFFFFFFF)
 
     def call(self, sym, *args):
+        return self.call_at(shim_syms[sym] - SHIM + self.shim_at, *args)
+
+    def call_at(self, addr, *args):
         m = self.m
-        for reg, v in zip((A.UC_ARM_REG_R0, A.UC_ARM_REG_R1), args):
+        for reg, v in zip((A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2), args):
             m.reg_write(reg, v)
         m.reg_write(A.UC_ARM_REG_SP, STACK - 0x100)
         m.reg_write(A.UC_ARM_REG_LR, STOP | 1)
-        m.emu_start((shim_syms[sym] - SHIM + self.shim_at) | 1, STOP, count=5_000_000)
+        m.emu_start(addr | 1, STOP, count=5_000_000)
         return m.reg_read(A.UC_ARM_REG_R0)
+
+    def mods_tab_icon(self, prop=29):
+        """The Mods tab node's resource-id property (vtable[32]), as the menu asks for its icon."""
+        tab = self.u32(self.u32(self.root + 4) + 24)
+        out = STACK - 0x8000
+        self.m.mem_write(out, b"\0" * 4)
+        self.call_at(self.u32(self.u32(tab) + 32 * 4), tab, prop, out)
+        return self.u32(out)
 
     def u32(self, a):
         return struct.unpack("<I", self.m.mem_read(a, 4))[0]
@@ -600,8 +611,13 @@ if len(sys.argv) > 4 and layout_aware:
 if len(sys.argv) > 5 and layout_aware:
     print("Scenario 14: auto-on ModsTabLook in a moved layout; a user OFF sticks")
     mtl = Path(sys.argv[5]).read_bytes()
-    MTL_HOOK = 0x067A862E if IS_A6400A else 0x064B54B6
-    MTL_RET = [0x067A85FF + OB, 0x067A863B + OB] if IS_A6400A else [0x064B5487 + OB, 0x064B54C3 + OB]
+    if IS_A6400A:
+        MTL_HOOK, MTL_RET = 0x067A862E, [0x067A85FF + OB, 0x067A863B + OB]
+    elif struct.unpack_from("<I", mtl, 68)[0] == 0x064B5526:     # ILCE-6400 2.00 build 8.2.5.7 (+0x70)
+        MTL_HOOK, MTL_RET = 0x064B5526, [0x064B54F7 + OB, 0x064B5533 + OB]
+    else:
+        MTL_HOOK, MTL_RET = 0x064B54B6, [0x064B5487 + OB, 0x064B54C3 + OB]
+    print(f"  ModsTabLook hook at {MTL_HOOK:#010x}")
     MTL_ORIG = bytes.fromhex("f8b500af0d460446fff7e2ff")
     check(struct.unpack_from("<I", mtl, 8)[0] & 0xC == 0xC, "ModsTabLook file carries the relocation and auto-on flags")
     cam = Moved({"/tmp_bt/mlv2/core.bin": core_bin, "/tmp_bt/mods/ModsTabLook.mod": mtl, "/proc/self/maps": maps})
@@ -611,7 +627,8 @@ if len(sys.argv) > 5 and layout_aware:
     live = bytes(cam.m.mem_read(MTL_HOOK + OB, 12))
     check(texts == ["Mods Tab Look", "ON"] and any(l.startswith("auto_on") for l in cam.log),
           f"first listing switches it ON ({texts})")
-    check(struct.unpack_from("<I", live, 2)[0] == 0xF000F8DF, "hook at the moved alcor lookup: the core's tab-icon check sees it")
+    check(struct.unpack_from("<I", live, 2)[0] == 0xF000F8DF, "hook at the moved alcor lookup")
+    check(cam.mods_tab_icon() == 0x020CC012, "the core's tab-icon check sees it: the Mods tab asks for the MODS artwork")
     base = struct.unpack_from("<I", live, 6)[0] & ~1
     mtl_code = mtl[68 + 40:68 + 40 + struct.unpack_from("<I", mtl, 44)[0]]
     live_mtl = bytes(cam.m.mem_read(base & ~0xFFF, len(mtl_code)))
@@ -620,6 +637,7 @@ if len(sys.argv) > 5 and layout_aware:
     check(moved_mtl == MTL_RET, "trampoline return addresses moved with libObj.so")
     cam.press(0)
     check(bytes(cam.m.mem_read(MTL_HOOK + OB, 12)) == MTL_ORIG, "user OFF restores the original lookup")
+    check(cam.mods_tab_icon() == 7, "after OFF the Mods tab uses the sixth tab's icon again")
     check(cam.open_menu() == ["Mods Tab Look", "OFF"], "the next scan does not switch it ON again")
 
 if (B / "ActionTest.mod").exists():
