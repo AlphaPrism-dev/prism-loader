@@ -2,17 +2,24 @@
 # ILCE-7M3 4.04 one-shot volatile launcher for Mod Loader v2 (QEMU-verified only; no camera run).
 #
 # Same runtime contract as sd_boot_ilce7m3.sh (E0806, E0807) minus every persistent part: there is no
-# /etc/ld.so.preload hook and nothing under /setting. This script, the card reader and (on a camera)
-# the loader library live in a RAM-backed kit directory; the script refuses to run from anywhere
-# else. It mounts its own tmpfs at /tmp_bt, reads MLV2.TAR from the SD card with the kit's
-# mlv2_card_read.elf, checks the pinned SHA-256, runs "guard check" (must report a stock im.elf),
-# "guard install", and "guard check" again (must report the v2 hooks and the shim). The loader then
-# exists only in im.elf's memory and in tmpfs; a cold restart returns the body to stock.
+# /etc/ld.so.preload hook and nothing under /setting. This script and the card reader live in a
+# RAM-backed kit directory; the script refuses to run from anywhere else. On a camera the kit comes
+# from ram_kit_ilce7m3.c: the libJit.so constructor mounts a tmpfs on /tmp_bt, writes both files to
+# /tmp_bt/kit and runs this script (the 4.04 /tmp/jiritsu/ramdsk exists only inside SET_FIRM and
+# cannot hold a kit, E0808). It mounts its own tmpfs at /tmp_bt if none is there, reads MLV2.TAR
+# from the SD card with the kit's mlv2_card_read.elf, checks the pinned SHA-256, runs "guard check"
+# (must report a stock im.elf), "guard install", and "guard check" again (must report the v2 hooks
+# and the shim). The loader then exists only in im.elf's memory and in tmpfs; a cold restart returns
+# the body to stock.
 #
 # Read-only verification: before anything is staged the script records the SHA-256 of
 # /etc/ld.so.preload and a manifest of /setting (names, sizes, SHA-256), and refuses to continue if
 # either already carries a Mod Loader install. After the install it records both again; a mismatch
 # is reported as A7M3_RAM_PERSISTENT_CHANGED (the script itself never opens either for writing).
+# Lock: on a mismatch the script creates sd-disabled and stops watching the card, so the core switches
+# every mod OFF and the menu returns to the stock six tabs. On a camera the seventh "Mods" tab is
+# therefore shown only when the install succeeded and the recorded persistent state did not change;
+# the script writes no result file anywhere (no card, nflasha or /tmp write).
 # Rollback: a failed install leaves the hooks stock (the guard verifies before it writes); after a
 # successful install, card removal switches mods OFF and restores the stock menu, and a cold restart
 # clears everything.
@@ -185,7 +192,14 @@ fi
 echo A7M3_RAM_INSTALLED
 post=$(persistent_state)
 echo "A7M3_RAM_POST $post"
-if [ "$post" = "$pre" ]; then echo A7M3_RAM_PERSISTENT_UNCHANGED; else echo A7M3_RAM_PERSISTENT_CHANGED; fi
+if [ "$post" = "$pre" ]; then
+    echo A7M3_RAM_PERSISTENT_UNCHANGED
+else
+    echo A7M3_RAM_PERSISTENT_CHANGED
+    : > sd-disabled
+    echo A7M3_RAM_LOCKED
+    exit 1
+fi
 
 validate_returned_card() {
     "$bb" rm -f card.tar
