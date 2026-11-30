@@ -101,7 +101,8 @@ typedef struct {
 
 #define CTX_BYTES ((sizeof(Ctx) + 0xfffu) & ~0xfffu)
 
-#if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C)
+#if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
+    !defined(MLV2_TARGET_ILCE7M3)
 /* ---- CTX_VERSION 2 layout (mlv2-layout-build-4 on ILCE-6400, for live upgrade) ---- */
 #define V2_MAX_MODS  12u
 #define V2_MAX_PAGES 2u
@@ -226,7 +227,7 @@ static int node_int_prop(Node *n, int32_t prop, int32_t *out) {
  * (a fresh v2 install, QEMU) those resources are empty and the tab has no icon, so the tab then
  * uses the sixth tab's icon instead. The hook is looked up at the live libObj.so base. */
 static int mtl_present(void) {
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C)
+#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3)
     return 0;   /* a6100/a7c have no v1 ModsTabLook hook; always use the sixth tab's icon */
 #else
     if (!core_libobj_ok) return 0;
@@ -811,6 +812,12 @@ static const char *state_text_top(const Mod *m) {
 #define REF_OP_NEW       (REF_LIBOBJ_BASE + 0x001084d0u)
 #define REF_EV_CTOR      (REF_LIBOBJ_BASE + 0x00898b11u)
 #define REF_EVMGR_PUSH   (REF_LIBOBJ_BASE + 0x0089a0bdu)
+#elif defined(MLV2_TARGET_ILCE7M3)
+/* libObj.so 1117453a... (4.04): g_pEvtMgr .bss, _Znwj ARM PLT entry, Event::Event, EventManager::push. */
+#define REF_EVMGR_DIRECT (REF_LIBOBJ_BASE + 0x13288b8u)
+#define REF_OP_NEW       (REF_LIBOBJ_BASE + 0x00100a54u)
+#define REF_EV_CTOR      (REF_LIBOBJ_BASE + 0x008629ddu)
+#define REF_EVMGR_PUSH   (REF_LIBOBJ_BASE + 0x00863f89u)
 #else
 #define REF_EVMGR_SLOT   0x07089984u
 #define REF_OP_NEW       0x05e15974u
@@ -821,7 +828,7 @@ static const char *state_text_top(const Mod *m) {
 static int post_menu_key(void) {
     if (!core_libobj_ok) return 0;
     uint32_t b = core_libobj_bias;
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C)
+#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3)
     uint32_t mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT + b);
 #else
     uint32_t slot = *(volatile uint32_t *)(REF_EVMGR_SLOT + b);
@@ -836,63 +843,63 @@ static int post_menu_key(void) {
 }
 
 static void refresh_rows(Ctx *c, uint32_t menu, int clear_unused) {
-    if (!menu || *(volatile uint32_t *)(menu + 0x1f0u) != 7u) return;
+    if (!menu || *(volatile uint32_t *)(menu + MLV2_MENU_TAB) != 7u) return;
     typedef void (*set_text_t)(void *, const char *);
     set_text_t set_text = (set_text_t)VIEW(MLV2_SET_TEXT);
-    uint32_t page = *(volatile uint32_t *)(menu + 0x1f4u);
+    uint32_t page = *(volatile uint32_t *)(menu + MLV2_MENU_PAGE);
     if (!page) page = 1;
     uint32_t base = (page - 1u) * 6u;
     if (c->sub_mod >= 0 && (uint32_t)c->sub_mod < c->mod_count && has_submenu(&c->mods[c->sub_mod])) {
         const Mod *m = &c->mods[c->sub_mod];
         uint32_t total = 2u + (uint32_t)m->sub_count;
-        set_text((void *)(menu + 0x5470u), m->name);
+        set_text((void *)(menu + MLV2_MENU_TITLE), m->name);
         for (uint32_t r = 0; r < 6u; r++) {
-            uint32_t btn = menu + 0x9350u + r * 0x1118u, idx = base + r;
+            uint32_t btn = menu + MLV2_MENU_ROWS + r * MLV2_MENU_ROW_STRIDE, idx = base + r;
             if (idx < total) {
                 if (idx == 0u) {
-                    set_text((void *)(btn + 0x7c8u), "< Back");
-                    set_text((void *)(btn + 0xb60u), "");
+                    set_text((void *)(btn + MLV2_ROW_LABEL), "< Back");
+                    set_text((void *)(btn + MLV2_ROW_VALUE), "");
                 } else if (idx == 1u) {
-                    set_text((void *)(btn + 0x7c8u), "Mod Status");
-                    set_text((void *)(btn + 0xb60u), state_text(m));
+                    set_text((void *)(btn + MLV2_ROW_LABEL), "Mod Status");
+                    set_text((void *)(btn + MLV2_ROW_VALUE), state_text(m));
                 } else {
                     uint32_t s = idx - 2u;
                     uint8_t v = m->sub_vals[s] < m->sub_items[s].opt_count ? m->sub_vals[s] : 0u;
-                    set_text((void *)(btn + 0x7c8u), m->sub_items[s].label);
-                    set_text((void *)(btn + 0xb60u), m->sub_items[s].opts[v]);
+                    set_text((void *)(btn + MLV2_ROW_LABEL), m->sub_items[s].label);
+                    set_text((void *)(btn + MLV2_ROW_VALUE), m->sub_items[s].opts[v]);
                 }
             } else if (clear_unused) {
-                set_text((void *)(btn + 0x7c8u), "");
-                set_text((void *)(btn + 0xb60u), "");
+                set_text((void *)(btn + MLV2_ROW_LABEL), "");
+                set_text((void *)(btn + MLV2_ROW_VALUE), "");
             }
         }
         return;
     }
-    set_text((void *)(menu + 0x5470u), c->in_folder ? c->folder_names[c->in_folder - 1u] : "Mods");
+    set_text((void *)(menu + MLV2_MENU_TITLE), c->in_folder ? c->folder_names[c->in_folder - 1u] : "Mods");
     for (uint32_t r = 0; r < 6u; r++) {
-        uint32_t btn = menu + 0x9350u + r * 0x1118u, idx = base + r;
+        uint32_t btn = menu + MLV2_MENU_ROWS + r * MLV2_MENU_ROW_STRIDE, idx = base + r;
         if (idx < c->view_count) {
             int16_t v = c->view_map[idx];
             if (v == -1) {
-                set_text((void *)(btn + 0x7c8u), "< Back");
-                set_text((void *)(btn + 0xb60u), "");
+                set_text((void *)(btn + MLV2_ROW_LABEL), "< Back");
+                set_text((void *)(btn + MLV2_ROW_VALUE), "");
             } else if (v <= -2) {
                 const char *fname = c->folder_names[(uint32_t)(-v - 2)];
                 const char *val = ">";
                 for (uint32_t i = 0; i < c->mod_count; i++)
                     if (c->mods[i].enabled && !ml_strcmp(c->mods[i].folder, fname)) { val = c->mods[i].name; break; }
-                set_text((void *)(btn + 0x7c8u), fname);
-                set_text((void *)(btn + 0xb60u), val);
+                set_text((void *)(btn + MLV2_ROW_LABEL), fname);
+                set_text((void *)(btn + MLV2_ROW_VALUE), val);
             } else {
-                set_text((void *)(btn + 0x7c8u), c->mods[v].name);
-                set_text((void *)(btn + 0xb60u), state_text_top(&c->mods[v]));
+                set_text((void *)(btn + MLV2_ROW_LABEL), c->mods[v].name);
+                set_text((void *)(btn + MLV2_ROW_VALUE), state_text_top(&c->mods[v]));
             }
         } else if (!r && !c->view_count) {
-            set_text((void *)(btn + 0x7c8u), "No mods found");
-            set_text((void *)(btn + 0xb60u), "");
+            set_text((void *)(btn + MLV2_ROW_LABEL), "No mods found");
+            set_text((void *)(btn + MLV2_ROW_VALUE), "");
         } else if (clear_unused) {
-            set_text((void *)(btn + 0x7c8u), "");
-            set_text((void *)(btn + 0xb60u), "");
+            set_text((void *)(btn + MLV2_ROW_LABEL), "");
+            set_text((void *)(btn + MLV2_ROW_VALUE), "");
         }
     }
 }
@@ -907,7 +914,7 @@ static void core_after_refresh(uint32_t menu) {
         c->root_children[6] = &c->tab_node;
         c->orig_root->child_count = 7;
     }
-    if (!menu || *(volatile uint32_t *)(menu + 0x1f0u) != 7u) {
+    if (!menu || *(volatile uint32_t *)(menu + MLV2_MENU_TAB) != 7u) {
         if (c->sub_mod >= 0) {
             c->sub_mod = -1;
             build_tree(c);
@@ -1147,9 +1154,9 @@ static void menu_switch_view(Ctx *c, uint32_t menu, int32_t new_sub_mod, uint32_
     c->tab_node.selected_idx = (int32_t)(pg + 1u);
     for (uint32_t p = 0; p < c->page_count; p++)
         c->pages[p].selected_idx = (p == pg) ? (int32_t)(rw + 1u) : 1;
-    *(volatile uint32_t *)(menu + 0x1f4u) = pg + 1u;
-    *(volatile uint32_t *)(menu + 0x1f8u) = rw;
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C)
+    *(volatile uint32_t *)(menu + MLV2_MENU_PAGE) = pg + 1u;
+    *(volatile uint32_t *)(menu + MLV2_MENU_ROW) = rw;
+#ifdef MLV2_NO_MENU_REFRESH
     refresh_rows(c, menu, 1);
 #else
     ((void (*)(uint32_t, uint32_t))VIEW(MLV2_MENU_REFRESH))(menu, 0u);
@@ -1183,7 +1190,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
                         toggle(&c->mods[i]);
             }
             toggle(m);
-            ((set_text_t)VIEW(MLV2_SET_TEXT))((void *)(menu + 0x9350u + 1u * 0x1118u + 0xb60u), state_text(m));
+            ((set_text_t)VIEW(MLV2_SET_TEXT))((void *)(menu + MLV2_MENU_ROWS + 1u * MLV2_MENU_ROW_STRIDE + MLV2_ROW_VALUE), state_text(m));
             return 0;
         }
         uint32_t s = idx - 2u;
@@ -1198,7 +1205,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
             }
             uint32_t row = idx >= 12u ? idx - 12u : (idx >= 6u ? idx - 6u : idx);
             ((set_text_t)VIEW(MLV2_SET_TEXT))(
-                (void *)(menu + 0x9350u + row * 0x1118u + 0xb60u), m->sub_items[s].opts[nxt]);
+                (void *)(menu + MLV2_MENU_ROWS + row * MLV2_MENU_ROW_STRIDE + MLV2_ROW_VALUE), m->sub_items[s].opts[nxt]);
         }
         return 0;
     }
@@ -1206,7 +1213,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
     int16_t v = c->view_map[idx];
     if (v < 0) {
         c->in_folder = (v == -1) ? 0u : (uint8_t)(-v - 1);
-        *(volatile uint32_t *)(menu + 0x1f4u) = 1u;
+        *(volatile uint32_t *)(menu + MLV2_MENU_PAGE) = 1u;
         rebuild_view(c);
         build_tree(c);
         refresh_rows(c, menu, 1);
@@ -1276,7 +1283,8 @@ int core_init(ShimState *s) {
     core_slot = MLV2_REF_SHIM_ADDR + (layout ? s->testcmd_bias : 0u);
     Ctx *c = (Ctx *)s->ctx;
     if (c && (c->magic != CTX_MAGIC || c->version != CTX_VERSION)) {
-#if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C)
+#if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
+    !defined(MLV2_TARGET_ILCE7M3)
         if (c->magic == CTX_MAGIC && c->version == 2u) {
             V2Ctx *v2 = (V2Ctx *)c;
             if (v2->mod_count > V2_MAX_MODS) { ml_log("core_refuse", v2->version); return -1; }

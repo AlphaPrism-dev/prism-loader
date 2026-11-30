@@ -74,7 +74,7 @@ uint32_t ml_before_set_root(uint32_t menu, uint32_t root) {
 void ml_after_refresh(uint32_t menu) {
     int fd = ml_open(MLV2_SD_DISABLED, ML_O_RDONLY);
     if (fd < 0)
-        ((void (*)(void *, int))MLV2_SET_MODE)((void *)(menu + 0x97cu), 3);   /* as in v1 */
+        ((void (*)(void *, int))MLV2_SET_MODE)((void *)(menu + MLV2_MENU_TABBAR_ICON), 3);   /* as in v1 */
     else
         ml_close(fd);
     ShimState *s = shim_state(0);
