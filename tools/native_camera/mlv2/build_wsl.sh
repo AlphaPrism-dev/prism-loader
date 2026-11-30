@@ -69,7 +69,8 @@ elif [[ "$TARGET" == "a7c" ]]; then
     RELOC_SHIM=0x05663800u
     RELOC_VIEW=0x155f6000u
 elif [[ "$TARGET" == "ilce_7m3" ]]; then
-    target_defs=(-DMLV2_TARGET_ILCE7M3=1)
+    # VFPv3-D16 is the FPU the CXD90045 kernel requires (E0656); no NEON may reach the camera (E0807).
+    target_defs=(-DMLV2_TARGET_ILCE7M3=1 -mfpu=vfpv3-d16)
     SHIM_LD="$D/shim.ld"
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
@@ -161,3 +162,23 @@ python3 -m tools.research.pack_mod_v2 --elf "$OUT/test_mod.elf" --name "Submenu 
     --submenu-item "ARW Output:0:16-bit Uncomp|14-bit cRAW" \
     --submenu-item "FD Conv Gain:0:Force HCG|Stock Auto|Force LCG" \
     --out "$OUT/SubmenuTest.mod" > /dev/null
+
+# ILCE-7M3: hookless diagnostic mods (E0807) and a NEON check on everything that runs inside im.elf.
+if [[ "$TARGET" == "ilce_7m3" ]]; then
+    "$CC" "${common[@]}" "${target_defs[@]}" -fpie -fvisibility=hidden -c "$D/hello_mod.c" -o "$OUT/hello_mod.o"
+    arm-linux-gnueabi-ld --build-id=none -T "$D/mod_v2.ld" "$OUT/hello_mod.o" -o "$OUT/hello_mod.elf"
+    python3 -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello A7M3" \
+        --on hello_life --off hello_life --out "$OUT/HelloA7M3.mod" > /dev/null
+    python3 -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello Action" --action \
+        --on hello_action --off hello_action --out "$OUT/HelloAction.mod" > /dev/null
+    python3 -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello Options" \
+        --on hello_opts --off hello_opts --bss 8 --submenu-bss-off 0 --submenu-cfg hello_opts_cfg \
+        --submenu-item "Greeting:0:Hi|Hello|Hey" --submenu-item "Repeat:1:1x|2x|3x" \
+        --out "$OUT/HelloOptions.mod" > /dev/null
+    for f in "$OUT/shim.elf" "$OUT/core.elf" "$OUT/hello_mod.elf"; do
+        if arm-linux-gnueabi-objdump -d "$f" | grep -qE $'\t(vld[1-4]|vst[1-4]|vdup|vmov\\.i|vorr|veor|vadd\\.i)|[[:space:],{]q[0-9]+|[[:space:],{]d(1[6-9]|2[0-9]|3[01])\\b'; then
+            echo "NEON instruction in $f" >&2
+            exit 1
+        fi
+    done
+fi

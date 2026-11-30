@@ -77,6 +77,10 @@ LIBOBJ_EVENTS = {
     'event_mgr':  {'a7m3': 0x013288B8, 'symbol': 'g_pEvtMgr', 'kind': 'bss_direct'},
 }
 KEY_MENU_EVENT = 0x15010102
+# PAS_MenuListTab refresh(menu) [C]: binding 0x582660, tab bar 0x582c90, rows 0x582a20 (the refresh hook),
+# then 0x582f30; its address is the vtable word at 0x8cd644. The ILCE-6400 equivalent is 0x5ac110.
+MENU_REFRESH = 0x58308C
+MENU_REFRESH_VTABLE_SLOT = 0x8CD644
 
 RECT_PREFIX = bytes.fromhex(
     '110000005b004200670000005b004200bd0000005b004200'
@@ -122,6 +126,9 @@ def verify(image: bytes, expect_sha256: str | None = VIEWUNIFIED2_SHA256) -> dic
         if image[row['a7m3']:row['a7m3'] + 4] != PLT_STUB_PREFIX:
             raise LayoutMismatch(f'{name}: +{row["a7m3"]:#x} is not a PLT veneer')
         out[name] = {'offset': row['a7m3'], 'symbol': row['symbol']}
+    if image[MENU_REFRESH_VTABLE_SLOT:MENU_REFRESH_VTABLE_SLOT + 4] != (MENU_REFRESH | 1).to_bytes(4, 'little'):
+        raise LayoutMismatch('menu refresh is not the PAS_MenuListTab vtable entry')
+    out['MENU_REFRESH'] = {'offset': MENU_REFRESH}
     prefixes = [row['prefix_off'] for row in RECT_TABLES.values()]
     if _occurrences(image, RECT_PREFIX) != prefixes:
         raise LayoutMismatch('tab rectangle prefix moved or duplicated')

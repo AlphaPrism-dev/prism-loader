@@ -41,6 +41,8 @@
 #define MLV2_SET_MODE_OFF     0x15eff8u
 #define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xa8df9cu)   /* end of .bss (0xa61c10 + 0x2c38c) */
 #define MLV2_REF_SHIM_ADDR    0x05662800u
+/* PAS_MenuListTab refresh(menu): binding 0x582660 + tab bar, page dots, rows (vtable slot at 0x8cd644). */
+#define MLV2_MENU_REFRESH_OFF 0x58308cu
 /* PAS_MenuListTab fields: the 4.04 object puts the same members at other offsets. */
 #define MLV2_MENU_TAB         0x1d4u    /* current tab, 1-based (ILCE-6400: 0x1f0) */
 #define MLV2_MENU_PAGE        0x1d8u    /* current page, 1-based (0x1f4) */
@@ -76,7 +78,7 @@
 #define MLV2_MENU_TABBAR_ICON 0x97cu
 #endif
 /* Targets without a callable menu refresh redraw the Mods rows themselves. */
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3)
+#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C)
 #define MLV2_NO_MENU_REFRESH  1
 #endif
 #define MLV2_SET_TEXT         (MLV2_VIEW_BASE + MLV2_SET_TEXT_OFF + 1u)

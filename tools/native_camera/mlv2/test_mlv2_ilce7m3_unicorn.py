@@ -6,7 +6,8 @@ Firmware entry points are called with a menu object laid out with the 4.04 PAS_M
 when a trampoline resumes the original function, the harness checks the registers and stack at the
 resume point and then leaves through that function's own epilogue. Syscalls are emulated.
 Usage: python tools/native_camera/mlv2/test_mlv2_ilce7m3_unicorn.py BUILD_DIR LIB_DIR
-(BUILD_DIR needs mlv2.req, core.bin and HelloA7M3.mod from hello_mod.c; LIB_DIR = extracted 4.04 lib/).
+(BUILD_DIR needs mlv2.req, core.bin and HelloA7M3.mod; HelloAction.mod and HelloOptions.mod from
+ hello_mod.c enable the action/submenu scenario; LIB_DIR = extracted 4.04 lib/).
 """
 import struct
 import sys
@@ -22,6 +23,10 @@ TC_FILE = (LIB / 'libtestcmd.so').read_bytes()
 REQ = (B / 'mlv2.req').read_bytes()
 CORE = (B / 'core.bin').read_bytes()
 HELLO = (B / 'HelloA7M3.mod').read_bytes()
+ACTION = (B / 'HelloAction.mod').read_bytes() if (B / 'HelloAction.mod').is_file() else None
+OPTIONS = (B / 'HelloOptions.mod').read_bytes() if (B / 'HelloOptions.mod').is_file() else None
+OB = 0x05D00000                                   # live libObj.so base (reference 0x05D18000)
+EV_NEW, EV_CTOR, EV_PUSH, EV_MGR = 0x100A54, 0x8629DC, 0x863F88, 0x13288B8   # 4.04 libObj (ilce7m3_layout)
 REF_VIEW, REF_TC = 0x155E6000, 0x05660000
 VB, TB = 0x15F00000, 0x05800000
 SR, RF, OI = 0x5828CA, 0x582A20, 0x582FD0
@@ -50,8 +55,10 @@ entries = [e + (TB - REF_TC) for e in hdr[4:7]]
 
 
 class Cam:
-    def __init__(self, files, core=CORE):
+    def __init__(self, files, core=CORE, libobj=False):
         self.files = {'/tmp_bt/mlv2/core.bin': core, '/tmp_bt/mlv2/sd-managed': b''}
+        self.events = []
+        self.native_refresh = 0
         self.files.update(files)
         self.fds, self.nfd, self.mm = {}, 3, MMAP0
         self.texts, self.modes = [], []
@@ -78,6 +85,13 @@ class Cam:
         m.mem_write(NODES + 0x2000, struct.pack('<6I', *self.tabs))
         self.root = NODES
         m.mem_write(NODES, struct.pack('<10I', vt, NODES + 0x2000, 6, 0, 0, 1, 1, 0, 0, 0))
+        if libobj:   # /proc/self/maps names libObj.so; the four MENU-key entries are trapped below
+            self.files['/proc/self/maps'] = (f'{OB:08x}-{OB + 0x11F6000:08x} r-xp 00000000 fc:0f 2111       /usr/lib/libObj.so\n'
+                                             f'{OB + 0x11FD000:08x}-{OB + 0x12F0000:08x} rw-p 011f5000 fc:0f 2111       /usr/lib/libObj.so\n').encode()
+            for page in sorted({(OB + a) & ~0xFFF for a in (EV_NEW, EV_CTOR, EV_PUSH, EV_MGR)}):
+                m.mem_map(page, 0x1000)
+            m.mem_write(OB + EV_MGR, struct.pack('<I', 0x3E000100))
+            m.mem_map(0x3E000000, 0x1000)
         m.hook_add(uc.UC_HOOK_INTR, self.syscall)
         m.hook_add(uc.UC_HOOK_CODE, self.code)
         self.resume = {}
@@ -108,6 +122,22 @@ class Cam:
         elif pc == VB + SET_MODE:
             self.modes.append((m.reg_read(A.UC_ARM_REG_R0) - MENU, m.reg_read(A.UC_ARM_REG_R1)))
             self.ret(0)
+        elif pc == VB + 0x58308C:
+            # Native PAS_MenuListTab refresh(menu): binding and widget redraws are not emulated; the harness
+            # forwards to the patched row draw (refresh hook) so after_refresh runs as on the camera.
+            self.native_refresh += 1
+            m.reg_write(A.UC_ARM_REG_R1, 0)
+            m.reg_write(A.UC_ARM_REG_PC, (VB + RF) | 1)
+        elif pc == OB + EV_NEW:
+            self.events.append(('new', m.reg_read(A.UC_ARM_REG_R0)))
+            self.ret(0x3E000200)
+        elif pc == OB + EV_CTOR:
+            self.events.append(('ctor', m.reg_read(A.UC_ARM_REG_R0), m.reg_read(A.UC_ARM_REG_R1),
+                                m.reg_read(A.UC_ARM_REG_R2), m.reg_read(A.UC_ARM_REG_R3)))
+            self.ret(m.reg_read(A.UC_ARM_REG_R0))
+        elif pc == OB + EV_PUSH:
+            self.events.append(('push', m.reg_read(A.UC_ARM_REG_R0), m.reg_read(A.UC_ARM_REG_R1), m.reg_read(A.UC_ARM_REG_R2)))
+            self.ret(1)
         elif pc in self.resume:
             self.resume[pc](self.regs())
 
@@ -338,6 +368,52 @@ cam3.call(VB + RF, MENU, 0)
 cam3.call(VB + OI, MENU, cam3.leaf(0))
 check((ROWS + VALUE, 'ERR') in cam3.texts and '/tmp_bt/mods/hello_a7m3.log' not in cam3.files,
       f'bad mod hash: ERR row, code never runs ({cam3.row_texts()[:2]})')
+
+# ---- 9. action item and SMNU submenu (HelloAction.mod, HelloOptions.mod) ----
+if ACTION and OPTIONS:
+    cam4 = Cam({'/tmp_bt/mods/HelloA7M3.mod': HELLO, '/tmp_bt/mods/HelloAction.mod': ACTION,
+                '/tmp_bt/mods/HelloOptions.mod': OPTIONS}, libobj=True)
+    set_root_resume(cam4)
+    cam4.call(VB + 0x5828C8, MENU, cam4.root)
+    cam4.m.mem_write(MENU + 0x1D4, struct.pack('<3I', 7, 1, 0))
+    refresh_resume(cam4)
+    cam4.texts.clear()
+    cam4.call(VB + RF, MENU, 0)
+    rows = [t for o, t in cam4.texts if o in (ROWS + LABEL, ROWS + STRIDE + LABEL, ROWS + 2 * STRIDE + LABEL)]
+    vals = [t for o, t in cam4.texts if o in (ROWS + VALUE, ROWS + STRIDE + VALUE, ROWS + 2 * STRIDE + VALUE)]
+    check(rows == ['Hello A7M3', 'Hello Action', 'Hello Options'] and vals == ['OFF', '', 'OFF >'],
+          f'three rows: switch, idle action (empty value), submenu "OFF >" ({rows}, {vals})')
+    hlog = lambda: cam4.files.get('/tmp_bt/mods/hello_a7m3.log', b'').decode()
+    cam4.texts.clear()
+    r0 = cam4.call(VB + OI, MENU, cam4.leaf(1))
+    check(r0 == 0 and hlog() == 'HELLO_ACTION run\n' and 'action_close' in cam4.log() and
+          'action_close_unavailable' not in cam4.log(), 'action press: run() and the MENU key is posted')
+    check(cam4.events == [('new', 16), ('ctor', 0x3E000200, 0x15010102, 4, 1), ('push', 0x3E000100, 0x3E000200, 1)],
+          f'MENU event: operator new(16), Event(0x15010102, 4, 1), push(g_pEvtMgr, ev, 1) ({cam4.events})')
+    check((ROWS + STRIDE + VALUE, 'Active') in cam4.texts, 'running action shows "Active"')
+    cam4.call(VB + OI, MENU, cam4.leaf(1))
+    check(hlog().endswith('HELLO_ACTION stop\n') and len(cam4.events) == 3, 'second press stops it; no second MENU key')
+    # submenu: open, change an option while OFF, Mod Status ON, change while ON (cfg), OFF, back
+    cam4.texts.clear()
+    cam4.call(VB + OI, MENU, cam4.leaf(2))
+    sub = [t for o, t in cam4.texts]
+    check(cam4.native_refresh == 1, 'entering the submenu calls the native 4.04 refresh 0x58308c once')
+    check(cam4.u32(MENU + 0x1D8) == 1 and cam4.u32(MENU + 0x1DC) == 1, 'page 1, row 1 (Mod Status) set before the refresh')
+    check(sub[:1] == ['Hello Options'] and '< Back' in sub and 'Mod Status' in sub and 'Greeting' in sub and
+          'Hi' in sub and 'Repeat' in sub and '2x' in sub, f'submenu rows ({sub})')
+    cam4.texts.clear()
+    cam4.call(VB + OI, MENU, cam4.leaf(2))                       # Greeting: Hi -> Hello (mod OFF: no cfg call)
+    check((ROWS + 2 * STRIDE + VALUE, 'Hello') in cam4.texts and 'HELLO_OPTS' not in hlog(), 'option cycles while OFF')
+    cam4.call(VB + OI, MENU, cam4.leaf(1))                       # Mod Status -> ON
+    check(hlog().endswith('HELLO_OPTS on 1,1\n'), f'ON sees the selected indices in bss ({hlog()!r})')
+    cam4.call(VB + OI, MENU, cam4.leaf(3))                       # Repeat: 2x -> 3x while ON
+    check(hlog().endswith('HELLO_OPTS cfg 1,2\n') and 'mod_cfg' in cam4.log(), 'live edit calls cfg(2) with new indices')
+    cam4.call(VB + OI, MENU, cam4.leaf(1))                       # Mod Status -> OFF
+    check(hlog().endswith('HELLO_OPTS off 1,2\n'), 'OFF from Mod Status')
+    cam4.texts.clear()
+    cam4.call(VB + OI, MENU, cam4.leaf(0))                       # < Back
+    check(any(t == 'Mods' for o, t in cam4.texts if o == TITLE), 'Back returns to the Mods list')
+    print('loader log (9):', cam4.log().replace('\n', ' | '))
 
 print('core log:', cam.log().replace('\n', ' | '))
 print('RESULT', 'FAIL' if fails else 'PASS', len(fails))
