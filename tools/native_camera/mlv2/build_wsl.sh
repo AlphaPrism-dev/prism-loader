@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build Mod Loader v2. RX100M7 uses its released Phase B core.
-# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|rx100m7] [--phase-b-archive FILE]
+# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7] [--phase-b-archive FILE]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 usage() {
-    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|rx100m7]"
+    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7]"
     echo "  rx100m7 selects DSC-RX100M7 1.00 (29110_03.2021050601) and requires --phase-b-archive FILE."
 }
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
@@ -39,6 +39,8 @@ elif [[ "$TARGET" == "ilce_6100" ]]; then
     TARGET="a6100"
 elif [[ "$TARGET" == "ilce_7c" ]]; then
     TARGET="a7c"
+elif [[ "$TARGET" == "a7m3" || "$TARGET" == "a7iii" ]]; then
+    TARGET="ilce_7m3"
 fi
 mkdir "$OUT"
 D=tools/native_camera/mlv2
@@ -62,6 +64,12 @@ elif [[ "$TARGET" == "a6100" ]]; then
     RELOC_VIEW=0x155f6000u
 elif [[ "$TARGET" == "a7c" ]]; then
     target_defs=(-DMLV2_TARGET_A7C=1)
+    SHIM_LD="$D/shim.ld"
+    sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
+    RELOC_SHIM=0x05663800u
+    RELOC_VIEW=0x155f6000u
+elif [[ "$TARGET" == "ilce_7m3" ]]; then
+    target_defs=(-DMLV2_TARGET_ILCE7M3=1)
     SHIM_LD="$D/shim.ld"
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
@@ -107,7 +115,7 @@ python3 tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
 
 # The joint debugger package invokes this separate worker in the background.
 # Only the matching archive can supply executable code to it.
-if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a6100" && "$TARGET" != "a7c" ]]; then
+if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a6100" && "$TARGET" != "a7c" && "$TARGET" != "ilce_7m3" ]]; then
     if [[ "$TARGET" == "ilce_6400" || -f "mods/ilce_6400a/MenuTouchFull.mod" ]]; then
         mkdir "$OUT/companion" "$OUT/card"
         "$CC" -DMLV2_BARE_ARM -nostdlib -static -O2 -ffreestanding -fno-builtin \

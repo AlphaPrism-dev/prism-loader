@@ -23,6 +23,11 @@
 #define HOOK_SET_ROOT_OFF  0x7fa2e0
 #define HOOK_REFRESH_OFF   0x7fa718
 #define HOOK_OPEN_ITEM_OFF 0x7facdc
+#elif defined(MLV2_TARGET_ILCE7M3)
+/* ILCE-7M3 4.04: initMenuDataForList, refresh and openLevel2Popup (E0807). */
+#define HOOK_SET_ROOT_OFF  0x5828ca
+#define HOOK_REFRESH_OFF   0x582a20
+#define HOOK_OPEN_ITEM_OFF 0x582fd0
 #else
 #define HOOK_SET_ROOT_OFF  0x5ab654
 #define HOOK_REFRESH_OFF   0x5aba80
@@ -58,8 +63,14 @@ ml_hook_set_root:
      */
     mov r4, r0
     add r7, sp, #0
+#ifdef MLV2_TARGET_ILCE7M3
+    /* 4.04: root pointer at menu + 0x181ac */
+    add.w r3, r0, #0x18000
+    add.w r3, r3, #0x1ac
+#else
     add.w r3, r0, #99328
     add.w r3, r3, #684
+#endif
     str r1, [r3, #0]
     ldr r2, 1f
     bx r2
@@ -82,10 +93,18 @@ ml_orig_refresh:
      * add.w r0, r7, #32
      */
     stmdb sp!, {r4, r5, r6, r7, r8, r9, sl, fp, lr}
+#ifdef MLV2_TARGET_ILCE7M3
+    /* 4.04 frame: sub sp, #0x5c; add r7, sp, #0x10; add.w r0, r7, #0x18 */
+    sub sp, #92
+    add r7, sp, #16
+    mov r4, r0
+    add.w r0, r7, #24
+#else
     sub sp, #108
     add r7, sp, #24
     mov r4, r0
     add.w r0, r7, #32
+#endif
     ldr r2, 2f
     bx r2
 .align 2
@@ -117,8 +136,16 @@ ml_hook_open_item:
      * add.w r3, r0, #0x18400
      * add.w r3, r3, #0x2b0
      */
+#ifdef MLV2_TARGET_ILCE7M3
+    /* Original 8 bytes at viewUnified2.so + 0x582fd0 (PAS_MenuListTab::openLevel2Popup):
+     * push.w {r4, r5, r6, r7, r8, r9, lr}; mov r5, r1; sub sp, #0x2c */
+    push.w {r4, r5, r6, r7, r8, r9, lr}
+    mov r5, r1
+    sub sp, #44
+#else
     add.w r3, r0, #99328
     add.w r3, r3, #688
+#endif
     ldr.w ip, 4f
     bx ip
 .align 2
