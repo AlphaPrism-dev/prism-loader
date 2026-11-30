@@ -1,0 +1,312 @@
+# ILCE-7M3 (FW 4.04) im.elf reference layout (shared-library mappings and the anonymous bss directly after
+# one) from a QEMU sony-a7m3 cold boot (/proc/<im.elf>/maps over the guest console, 2026-11-29). Mod Loader v2
+# ILCE-7M3 firmware addresses in SMOD v2 mods refer to this layout; the core relocates them against the live
+# /proc/self/maps (library bases differ on every boot, E0808). /dev/mem and other non-library mappings are
+# omitted because tools/research/pack_mod_v2.py would treat them as a library.
+04001000-04019000 r-xp 00000000 fc:07 541        /lib/ld-2.11.2.so
+04020000-04021000 r--p 00017000 fc:07 541        /lib/ld-2.11.2.so
+04021000-04022000 rw-p 00018000 fc:07 541        /lib/ld-2.11.2.so
+04022000-04023000 r-xp 00000000 fc:0f 26778      /usr/lib/libpro00.so
+04023000-0402a000 ---p 00001000 fc:0f 26778      /usr/lib/libpro00.so
+0402a000-0402b000 rw-p 00000000 fc:0f 26778      /usr/lib/libpro00.so
+0402c000-0402d000 rw-p 00000000 00:00 0
+0402d000-04032000 r-xp 00000000 fc:07 434        /lib/librt-2.11.2.so
+04032000-04039000 ---p 00005000 fc:07 434        /lib/librt-2.11.2.so
+04039000-0403a000 r--p 00004000 fc:07 434        /lib/librt-2.11.2.so
+0403a000-0403b000 rw-p 00005000 fc:07 434        /lib/librt-2.11.2.so
+0403b000-0403d000 r-xp 00000000 fc:0f 26736      /usr/lib/libInfraKikiLogGenerator.so
+0403d000-04045000 ---p 00002000 fc:0f 26736      /usr/lib/libInfraKikiLogGenerator.so
+04045000-04046000 rw-p 00002000 fc:0f 26736      /usr/lib/libInfraKikiLogGenerator.so
+04047000-04048000 rw-p 00000000 00:00 0
+04056000-04066000 r-xp 00000000 fc:07 436        /lib/libpthread-2.11.2.so
+04066000-0406d000 ---p 00010000 fc:07 436        /lib/libpthread-2.11.2.so
+0406d000-0406e000 r--p 0000f000 fc:07 436        /lib/libpthread-2.11.2.so
+0406e000-0406f000 rw-p 00010000 fc:07 436        /lib/libpthread-2.11.2.so
+0406f000-04072000 rw-p 00000000 00:00 0
+04072000-04075000 r-xp 00000000 fc:07 546        /lib/libdl-2.11.2.so
+04075000-0407c000 ---p 00003000 fc:07 546        /lib/libdl-2.11.2.so
+0407c000-0407d000 r--p 00002000 fc:07 546        /lib/libdl-2.11.2.so
+0407d000-0407e000 rw-p 00003000 fc:07 546        /lib/libdl-2.11.2.so
+04084000-04087000 r-xp 00000000 fc:0f 26809      /usr/lib/libInfraAccessLog.so
+04087000-0408e000 ---p 00003000 fc:0f 26809      /usr/lib/libInfraAccessLog.so
+0408e000-0408f000 rw-p 00002000 fc:0f 26809      /usr/lib/libInfraAccessLog.so
+04095000-0409f000 r-xp 00000000 fc:0f 26699      /usr/lib/libOnDemandLoader.so
+0409f000-040a6000 ---p 0000a000 fc:0f 26699      /usr/lib/libOnDemandLoader.so
+040a6000-040a7000 rw-p 00009000 fc:0f 26699      /usr/lib/libOnDemandLoader.so
+040a7000-040a8000 r-xp 00000000 fc:0f 26755      /usr/lib/libutil_date.so
+040a8000-040af000 ---p 00001000 fc:0f 26755      /usr/lib/libutil_date.so
+040af000-040b0000 rw-p 00000000 fc:0f 26755      /usr/lib/libutil_date.so
+040b4000-040b6000 r-xp 00000000 fc:0f 26675      /usr/lib/libbackup.so
+040b6000-040bd000 ---p 00002000 fc:0f 26675      /usr/lib/libbackup.so
+040bd000-040be000 rw-p 00001000 fc:0f 26675      /usr/lib/libbackup.so
+040be000-040c0000 r-xp 00000000 fc:0f 26645      /usr/lib/libcompassutil.so
+040c0000-040c7000 ---p 00002000 fc:0f 26645      /usr/lib/libcompassutil.so
+040c7000-040c8000 rw-p 00001000 fc:0f 26645      /usr/lib/libcompassutil.so
+040c8000-040c9000 r-xp 00000000 fc:0f 26808      /usr/lib/libBackupManager.so
+040c9000-040d1000 ---p 00001000 fc:0f 26808      /usr/lib/libBackupManager.so
+040d1000-040d2000 rw-p 00001000 fc:0f 26808      /usr/lib/libBackupManager.so
+040d8000-040de000 r-xp 00000000 fc:0f 26672      /usr/lib/libIMDB.so
+040de000-040e5000 ---p 00006000 fc:0f 26672      /usr/lib/libIMDB.so
+040e5000-040e8000 rw-p 00005000 fc:0f 26672      /usr/lib/libIMDB.so
+040e8000-040e9000 rw-p 00000000 00:00 0
+040ef000-040f0000 r-xp 00000000 fc:0f 26751      /usr/lib/libjemalloc_ds.so.1
+040f0000-040f7000 ---p 00001000 fc:0f 26751      /usr/lib/libjemalloc_ds.so.1
+040f7000-040f8000 rw-p 00000000 fc:0f 26751      /usr/lib/libjemalloc_ds.so.1
+040f8000-040fe000 r-xp 00000000 fc:0f 26627      /usr/lib/libosal_uipc.so
+040fe000-04106000 ---p 00006000 fc:0f 26627      /usr/lib/libosal_uipc.so
+04106000-04107000 rw-p 00006000 fc:0f 26627      /usr/lib/libosal_uipc.so
+04107000-04108000 r-xp 00000000 fc:0f 26626      /usr/lib/libosal_utm.so
+04108000-0410f000 ---p 00001000 fc:0f 26626      /usr/lib/libosal_utm.so
+0410f000-04110000 rw-p 00000000 fc:0f 26626      /usr/lib/libosal_utm.so
+04110000-04111000 r-xp 00000000 fc:07 428        /lib/libSTMcmdexecute.so
+04111000-04118000 ---p 00001000 fc:07 428        /lib/libSTMcmdexecute.so
+04118000-04119000 rw-p 00000000 fc:07 428        /lib/libSTMcmdexecute.so
+04119000-04175000 r-xp 00000000 fc:0f 26839      /usr/lib/libssl.so.3
+04175000-0417d000 ---p 0005c000 fc:0f 26839      /usr/lib/libssl.so.3
+0417d000-04186000 rw-p 0005c000 fc:0f 26839      /usr/lib/libssl.so.3
+04186000-04225000 r-xp 00000000 fc:0f 26835      /usr/lib/libstdc++.so.6.0.14
+04225000-0422d000 ---p 0009f000 fc:0f 26835      /usr/lib/libstdc++.so.6.0.14
+0422d000-04230000 r--p 0009f000 fc:0f 26835      /usr/lib/libstdc++.so.6.0.14
+04230000-04232000 rw-p 000a2000 fc:0f 26835      /usr/lib/libstdc++.so.6.0.14
+04232000-04238000 rw-p 00000000 00:00 0
+04238000-042a0000 r-xp 00000000 fc:07 420        /lib/libm-2.11.2.so
+042a0000-042a7000 ---p 00068000 fc:07 420        /lib/libm-2.11.2.so
+042a7000-042a8000 r--p 00067000 fc:07 420        /lib/libm-2.11.2.so
+042a8000-042a9000 rw-p 00068000 fc:07 420        /lib/libm-2.11.2.so
+042a9000-042b2000 r-xp 00000000 fc:07 542        /lib/libgcc_s.so.1
+042b2000-042b9000 ---p 00009000 fc:07 542        /lib/libgcc_s.so.1
+042b9000-042ba000 rw-p 00008000 fc:07 542        /lib/libgcc_s.so.1
+042ba000-043a7000 r-xp 00000000 fc:07 424        /lib/libc-2.11.2.so
+043a7000-043ae000 ---p 000ed000 fc:07 424        /lib/libc-2.11.2.so
+043ae000-043b0000 r--p 000ec000 fc:07 424        /lib/libc-2.11.2.so
+043b0000-043b1000 rw-p 000ee000 fc:07 424        /lib/libc-2.11.2.so
+043b1000-043b4000 rw-p 00000000 00:00 0
+043b4000-0460c000 r-xp 00000000 fc:0f 26828      /usr/lib/libcrypto.so.3
+0460c000-0463d000 rw-p 00258000 fc:0f 26828      /usr/lib/libcrypto.so.3
+0463d000-0463f000 rw-p 00000000 00:00 0
+046e7000-046fa000 r-xp 00000000 fc:0f 26759      /usr/lib/libz.so.1.2.11
+046fa000-04701000 ---p 00013000 fc:0f 26759      /usr/lib/libz.so.1.2.11
+04701000-04702000 rw-p 00012000 fc:0f 26759      /usr/lib/libz.so.1.2.11
+04702000-0473b000 r-xp 00000000 fc:0f 26687      /usr/lib/libMWF.so
+0473b000-04742000 ---p 00039000 fc:0f 26687      /usr/lib/libMWF.so
+04742000-04744000 rw-p 00038000 fc:0f 26687      /usr/lib/libMWF.so
+04744000-04748000 rw-p 00000000 00:00 0
+04748000-04781000 r-xp 00000000 fc:0f 26715      /usr/lib/libmprctrl.so
+04781000-04789000 ---p 00039000 fc:0f 26715      /usr/lib/libmprctrl.so
+04789000-0478e000 rw-p 00039000 fc:0f 26715      /usr/lib/libmprctrl.so
+0478e000-047a0000 r-xp 00000000 fc:0f 26718      /usr/lib/libNetContUtil.so
+047a0000-047a7000 ---p 00012000 fc:0f 26718      /usr/lib/libNetContUtil.so
+047a7000-047a8000 rw-p 00011000 fc:0f 26718      /usr/lib/libNetContUtil.so
+047a8000-047a9000 ---p 00000000 00:00 0
+04a24000-04a37000 r-xp 00000000 fc:0f 26681      /usr/lib/libInfraUsbCmn.so
+04a37000-04a3e000 ---p 00013000 fc:0f 26681      /usr/lib/libInfraUsbCmn.so
+04a3e000-04a41000 rw-p 00012000 fc:0f 26681      /usr/lib/libInfraUsbCmn.so
+04a41000-04a46000 r-xp 00000000 fc:0f 26694      /usr/lib/libNetRemote.so
+04a46000-04a4d000 ---p 00005000 fc:0f 26694      /usr/lib/libNetRemote.so
+04a4d000-04a4e000 rw-p 00004000 fc:0f 26694      /usr/lib/libNetRemote.so
+04c50000-04cb2000 r-xp 00000000 fc:0f 26708      /usr/lib/libInfraFsys.so
+04cb2000-04cba000 ---p 00062000 fc:0f 26708      /usr/lib/libInfraFsys.so
+04cba000-04cbd000 rw-p 00062000 fc:0f 26708      /usr/lib/libInfraFsys.so
+04cbd000-04d02000 rw-p 00000000 00:00 0
+04d02000-04d18000 r-xp 00000000 fc:0f 26629      /usr/lib/libUsbControl.so
+04d18000-04d20000 ---p 00016000 fc:0f 26629      /usr/lib/libUsbControl.so
+04d20000-04d21000 rw-p 00016000 fc:0f 26629      /usr/lib/libUsbControl.so
+04d21000-04d29000 r-xp 00000000 fc:0f 26651      /usr/lib/libInfraMediaMount.so
+04d29000-04d2a000 rw-p 00008000 fc:0f 26651      /usr/lib/libInfraMediaMount.so
+04f2b000-04f7c000 r-xp 00000000 fc:0f 26743      /usr/lib/libsencore.so
+04f7c000-04f83000 ---p 00051000 fc:0f 26743      /usr/lib/libsencore.so
+04f83000-04f85000 rw-p 00050000 fc:0f 26743      /usr/lib/libsencore.so
+04f87000-04f8e000 r-xp 00000000 fc:0f 26788      /usr/lib/libosal_ulogio.so
+04f8e000-04f95000 ---p 00007000 fc:0f 26788      /usr/lib/libosal_ulogio.so
+04f95000-04f96000 rw-p 00006000 fc:0f 26788      /usr/lib/libosal_ulogio.so
+04f96000-04f97000 ---p 00000000 00:00 0
+05596000-055e2000 r-xp 00000000 fc:0f 26773      /usr/lib/libBizFw.so
+055e2000-055e9000 ---p 0004c000 fc:0f 26773      /usr/lib/libBizFw.so
+055e9000-055ec000 rw-p 0004b000 fc:0f 26773      /usr/lib/libBizFw.so
+055ec000-05621000 r-xp 00000000 fc:0f 26772      /usr/lib/libBizFw2.so
+05621000-05629000 ---p 00035000 fc:0f 26772      /usr/lib/libBizFw2.so
+05629000-0562b000 rw-p 00035000 fc:0f 26772      /usr/lib/libBizFw2.so
+0562b000-05647000 r-xp 00000000 fc:0f 26685      /usr/lib/libNetCommon.so
+05647000-0564e000 ---p 0001c000 fc:0f 26685      /usr/lib/libNetCommon.so
+0564e000-05651000 rw-p 0001b000 fc:0f 26685      /usr/lib/libNetCommon.so
+05651000-05660000 r-xp 00000000 fc:0f 26722      /usr/lib/libGOConnectionManager.so
+05660000-05667000 ---p 0000f000 fc:0f 26722      /usr/lib/libGOConnectionManager.so
+05667000-05669000 rw-p 0000e000 fc:0f 26722      /usr/lib/libGOConnectionManager.so
+05669000-0566c000 r-xp 00000000 fc:0f 26816      /usr/lib/CameraOnDemandSaver.so
+0566c000-05673000 ---p 00003000 fc:0f 26816      /usr/lib/CameraOnDemandSaver.so
+05673000-05674000 rw-p 00002000 fc:0f 26816      /usr/lib/CameraOnDemandSaver.so
+0567a000-0567d000 r-xp 00000000 fc:0f 26761      /usr/lib/libtestcmd.so
+0567d000-05684000 ---p 00003000 fc:0f 26761      /usr/lib/libtestcmd.so
+05684000-05685000 rw-p 00002000 fc:0f 26761      /usr/lib/libtestcmd.so
+05689000-0568a000 ---p 00000000 00:00 0
+05a89000-05ab9000 r-xp 00000000 fc:0f 26647      /usr/lib/libjsoncpp.so.23
+05ab9000-05aba000 rw-p 00030000 fc:0f 26647      /usr/lib/libjsoncpp.so.23
+05aba000-05b03000 r-xp 00000000 fc:0f 26717      /usr/lib/libInfraMediaCommon.so
+05b03000-05b0a000 ---p 00049000 fc:0f 26717      /usr/lib/libInfraMediaCommon.so
+05b0a000-05b0e000 rw-p 00048000 fc:0f 26717      /usr/lib/libInfraMediaCommon.so
+05b0e000-05b0f000 rw-p 00000000 00:00 0
+05b0f000-05b28000 r-xp 00000000 fc:0f 26811      /usr/lib/libexpat.so.1.6.11
+05b28000-05b2f000 ---p 00019000 fc:0f 26811      /usr/lib/libexpat.so.1.6.11
+05b2f000-05b31000 rw-p 00018000 fc:0f 26811      /usr/lib/libexpat.so.1.6.11
+05b31000-05b3c000 r-xp 00000000 fc:0f 26794      /usr/lib/libAK8975.so
+05b3c000-05b43000 ---p 0000b000 fc:0f 26794      /usr/lib/libAK8975.so
+05b43000-05b44000 rw-p 0000a000 fc:0f 26794      /usr/lib/libAK8975.so
+05b47000-05b60000 r-xp 00000000 fc:0f 26698      /usr/lib/libSysDef.so
+05b60000-05b67000 ---p 00019000 fc:0f 26698      /usr/lib/libSysDef.so
+05b67000-05dd0000 rw-p 00018000 fc:0f 26698      /usr/lib/libSysDef.so
+05dd0000-05dd1000 ---p 00000000 00:00 0
+05fd0000-05fe2000 r-xp 00000000 fc:0f 26746      /usr/lib/libInfraMediaDetect.so
+05fe2000-05fea000 ---p 00012000 fc:0f 26746      /usr/lib/libInfraMediaDetect.so
+05fea000-05feb000 rw-p 00012000 fc:0f 26746      /usr/lib/libInfraMediaDetect.so
+05feb000-05ffe000 r-xp 00000000 fc:0f 26780      /usr/lib/libclema.so
+05ffe000-06005000 ---p 00013000 fc:0f 26780      /usr/lib/libclema.so
+06005000-06006000 rw-p 00012000 fc:0f 26780      /usr/lib/libclema.so
+06006000-0602e000 r-xp 00000000 fc:0f 26825      /usr/lib/dataflowInfraFramework.so
+0602e000-0602f000 rw-p 00028000 fc:0f 26825      /usr/lib/dataflowInfraFramework.so
+0602f000-06031000 r-xp 00000000 fc:0f 26646      /usr/lib/libInfraSKD.so
+06031000-06039000 ---p 00002000 fc:0f 26646      /usr/lib/libInfraSKD.so
+06039000-0603a000 rw-p 00002000 fc:0f 26646      /usr/lib/libInfraSKD.so
+0603b000-062a4000 rw-p 00000000 00:00 0
+062a4000-062a6000 r-xp 00000000 fc:0f 26637      /usr/lib/libResourceBluetooth.so
+062a6000-062ad000 ---p 00002000 fc:0f 26637      /usr/lib/libResourceBluetooth.so
+062ad000-062ae000 rw-p 00001000 fc:0f 26637      /usr/lib/libResourceBluetooth.so
+062ae000-062b2000 r-xp 00000000 fc:0f 26750      /usr/lib/libBTUtils.so
+062b2000-062b9000 ---p 00004000 fc:0f 26750      /usr/lib/libBTUtils.so
+062b9000-062ba000 rw-p 00003000 fc:0f 26750      /usr/lib/libBTUtils.so
+062c0000-074b6000 r-xp 00000000 fc:0f 26693      /usr/lib/libObj.so
+074b6000-074bd000 ---p 011f6000 fc:0f 26693      /usr/lib/libObj.so
+074bd000-075b0000 rw-p 011f5000 fc:0f 26693      /usr/lib/libObj.so
+075b0000-075ef000 rw-p 00000000 00:00 0
+075ef000-081b9000 r-xp 00000000 fc:0f 26739      /usr/lib/libmpr.so
+081b9000-081c0000 ---p 00bca000 fc:0f 26739      /usr/lib/libmpr.so
+081c0000-081e7000 rw-p 00bc9000 fc:0f 26739      /usr/lib/libmpr.so
+081e7000-082b3000 rw-p 00000000 00:00 0
+082b3000-082d8000 r-xp 00000000 fc:0f 26768      /usr/lib/libJiritsu.so
+082d8000-082e0000 ---p 00025000 fc:0f 26768      /usr/lib/libJiritsu.so
+082e0000-082e1000 rw-p 00025000 fc:0f 26768      /usr/lib/libJiritsu.so
+082e1000-082e6000 r-xp 00000000 fc:0f 26847      /usr/lib/libUsbBusPower.so
+082e6000-082ed000 ---p 00005000 fc:0f 26847      /usr/lib/libUsbBusPower.so
+082ed000-082ee000 rw-p 00004000 fc:0f 26847      /usr/lib/libUsbBusPower.so
+082ee000-082f6000 r-xp 00000000 fc:0f 26709      /usr/lib/libBusPower.so
+082f6000-082fd000 ---p 00008000 fc:0f 26709      /usr/lib/libBusPower.so
+082fd000-082fe000 rw-p 00007000 fc:0f 26709      /usr/lib/libBusPower.so
+08300000-0836c000 rw-p 00000000 00:00 0
+08400000-08567000 r-xp 00000000 fc:0f 26670      /usr/lib/libmintx.so
+08567000-0856e000 ---p 00167000 fc:0f 26670      /usr/lib/libmintx.so
+0856e000-0857e000 rw-p 00166000 fc:0f 26670      /usr/lib/libmintx.so
+0857e000-0857f000 ---p 00000000 00:00 0
+08a07000-08a08000 r-xp 00000000 fc:0f 26796      /usr/lib/libmprdummy.so
+08a08000-08a10000 ---p 00001000 fc:0f 26796      /usr/lib/libmprdummy.so
+08a10000-08a11000 rw-p 00001000 fc:0f 26796      /usr/lib/libmprdummy.so
+08a11000-08a14000 r-xp 00000000 fc:0f 26765      /usr/lib/libRsrcHotshoe.so
+08a14000-08a1c000 ---p 00003000 fc:0f 26765      /usr/lib/libRsrcHotshoe.so
+08a1c000-08a1d000 rw-p 00003000 fc:0f 26765      /usr/lib/libRsrcHotshoe.so
+08a22000-08a23000 ---p 00000000 00:00 0
+08cb2000-08cb4000 r-xp 00000000 fc:0f 26842      /usr/lib/libInfraAirplaneMode.so
+08cb4000-08cbb000 ---p 00002000 fc:0f 26842      /usr/lib/libInfraAirplaneMode.so
+08cbb000-08cbc000 rw-p 00001000 fc:0f 26842      /usr/lib/libInfraAirplaneMode.so
+08cbc000-08cd6000 rw-p 00000000 00:00 0
+08cd6000-08cd8000 r-xp 00000000 fc:0f 26711      /usr/lib/libSKDWrapperManager.so
+08cd8000-08cdf000 ---p 00002000 fc:0f 26711      /usr/lib/libSKDWrapperManager.so
+08cdf000-08ce0000 rw-p 00001000 fc:0f 26711      /usr/lib/libSKDWrapperManager.so
+08ce0000-08ce3000 r-xp 00000000 fc:0f 26631      /usr/lib/libBTAdjust.so
+08ce3000-08cea000 ---p 00003000 fc:0f 26631      /usr/lib/libBTAdjust.so
+08cea000-08ceb000 rw-p 00002000 fc:0f 26631      /usr/lib/libBTAdjust.so
+08cf0000-08cf1000 ---p 00000000 00:00 0
+0b2f0000-0b350000 r-xp 00000000 fc:0f 26786      /usr/lib/libInfraHdmi.so
+0b350000-0b357000 ---p 00060000 fc:0f 26786      /usr/lib/libInfraHdmi.so
+0b357000-0b35a000 rw-p 0005f000 fc:0f 26786      /usr/lib/libInfraHdmi.so
+0b3d6000-0b3da000 r-xp 00000000 fc:0f 26740      /usr/lib/libInfraNetInitializer.so
+0b3da000-0b3e1000 ---p 00004000 fc:0f 26740      /usr/lib/libInfraNetInitializer.so
+0b3e1000-0b3e2000 rw-p 00003000 fc:0f 26740      /usr/lib/libInfraNetInitializer.so
+0b3e4000-0b3e5000 ---p 00000000 00:00 0
+0b60b000-0b612000 r-xp 00000000 fc:0f 26807      /usr/lib/libInfraNfc.so
+0b612000-0b619000 ---p 00007000 fc:0f 26807      /usr/lib/libInfraNfc.so
+0b619000-0b61a000 rw-p 00006000 fc:0f 26807      /usr/lib/libInfraNfc.so
+0b61a000-0b62d000 r-xp 00000000 fc:0f 26728      /usr/lib/libInfraBluetooth.so
+0b62d000-0b635000 ---p 00013000 fc:0f 26728      /usr/lib/libInfraBluetooth.so
+0b635000-0b637000 rw-p 00013000 fc:0f 26728      /usr/lib/libInfraBluetooth.so
+0b637000-0b668000 rw-p 00000000 00:00 0
+0b668000-0b66b000 r-xp 00000000 fc:0f 26737      /usr/lib/libupdaterufp.so
+0b66b000-0b672000 ---p 00003000 fc:0f 26737      /usr/lib/libupdaterufp.so
+0b672000-0b673000 rw-p 00002000 fc:0f 26737      /usr/lib/libupdaterufp.so
+0b673000-0b683000 rw-p 00000000 00:00 0
+0b683000-0b684000 r-xp 00000000 fc:0f 26674      /usr/lib/libupdatertalk.so
+0b684000-0b68b000 ---p 00001000 fc:0f 26674      /usr/lib/libupdatertalk.so
+0b68b000-0b68c000 rw-p 00000000 fc:0f 26674      /usr/lib/libupdatertalk.so
+0b68c000-0b694000 r-xp 00000000 fc:0f 26682      /usr/lib/libWlanResource.so
+0b694000-0b695000 rw-p 00008000 fc:0f 26682      /usr/lib/libWlanResource.so
+0b69a000-0b69b000 ---p 00000000 00:00 0
+0b89a000-0b8c3000 r-xp 00000000 fc:0f 26655      /usr/lib/libInfraBluetoothCore.so
+0b8c3000-0b8ca000 ---p 00029000 fc:0f 26655      /usr/lib/libInfraBluetoothCore.so
+0b8ca000-0b8cb000 rw-p 00028000 fc:0f 26655      /usr/lib/libInfraBluetoothCore.so
+0b8cb000-0b921000 rw-p 00000000 00:00 0
+0bb25000-0bb32000 r-xp 00000000 fc:0f 26649      /usr/lib/libWlanAdjust.so
+0bb32000-0bb3a000 ---p 0000d000 fc:0f 26649      /usr/lib/libWlanAdjust.so
+0bb3a000-0bb3b000 rw-p 0000d000 fc:0f 26649      /usr/lib/libWlanAdjust.so
+0bb3b000-0bb3f000 r-xp 00000000 fc:0f 26800      /usr/lib/libWlanControlCommon.so
+0bb3f000-0bb46000 ---p 00004000 fc:0f 26800      /usr/lib/libWlanControlCommon.so
+0bb46000-0bb47000 rw-p 00003000 fc:0f 26800      /usr/lib/libWlanControlCommon.so
+0bb47000-0bb48000 r-xp 00000000 fc:0f 26749      /usr/lib/libExternalCommand.so
+0bb48000-0bb4f000 ---p 00001000 fc:0f 26749      /usr/lib/libExternalCommand.so
+0bb4f000-0bb50000 rw-p 00000000 fc:0f 26749      /usr/lib/libExternalCommand.so
+0bb50000-0bb51000 r-xp 00000000 fc:0f 26775      /usr/lib/libInfraAccessLogWrapper.so
+0bb51000-0bb58000 ---p 00001000 fc:0f 26775      /usr/lib/libInfraAccessLogWrapper.so
+0bb58000-0bb59000 rw-p 00000000 fc:0f 26775      /usr/lib/libInfraAccessLogWrapper.so
+0bb59000-0bb5b000 r-xp 00000000 fc:0f 26789      /usr/lib/libInfraNetDeviceInfo.so
+0bb5b000-0bb62000 ---p 00002000 fc:0f 26789      /usr/lib/libInfraNetDeviceInfo.so
+0bb62000-0bb63000 rw-p 00001000 fc:0f 26789      /usr/lib/libInfraNetDeviceInfo.so
+0bb63000-0bb67000 r-xp 00000000 fc:0f 26790      /usr/lib/libgps_rsrc.so
+0bb67000-0bb6e000 ---p 00004000 fc:0f 26790      /usr/lib/libgps_rsrc.so
+0bb6e000-0bb6f000 rw-p 00003000 fc:0f 26790      /usr/lib/libgps_rsrc.so
+0bb6f000-0bb97000 r-xp 00000000 fc:0f 26701      /usr/lib/libInfraCacheMgr.so
+0bb97000-0bb9e000 ---p 00028000 fc:0f 26701      /usr/lib/libInfraCacheMgr.so
+0bb9e000-0bba0000 rw-p 00027000 fc:0f 26701      /usr/lib/libInfraCacheMgr.so
+0bba0000-0bba8000 r-xp 00000000 fc:0f 26798      /usr/lib/libInfraHttpClient.so
+0bba8000-0bba9000 rw-p 00008000 fc:0f 26798      /usr/lib/libInfraHttpClient.so
+0bba9000-0bbad000 r-xp 00000000 fc:0f 26628      /usr/lib/libInfraHttpClientUtil.so
+0bbad000-0bbb4000 ---p 00004000 fc:0f 26628      /usr/lib/libInfraHttpClientUtil.so
+0bbb4000-0bbb5000 rw-p 00003000 fc:0f 26628      /usr/lib/libInfraHttpClientUtil.so
+0bbba000-0bbbb000 ---p 00000000 00:00 0
+0be50000-0be53000 r-xp 00000000 fc:07 548        /lib/libanl-2.11.2.so
+0be53000-0be5a000 ---p 00003000 fc:07 548        /lib/libanl-2.11.2.so
+0be5a000-0be5b000 r--p 00002000 fc:07 548        /lib/libanl-2.11.2.so
+0be5b000-0be5c000 rw-p 00003000 fc:07 548        /lib/libanl-2.11.2.so
+0be5c000-0be62000 r-xp 00000000 fc:0f 26820      /usr/lib/libdig_level.so
+0be62000-0be6a000 ---p 00006000 fc:0f 26820      /usr/lib/libdig_level.so
+0be6a000-0be6b000 rw-p 00006000 fc:0f 26820      /usr/lib/libdig_level.so
+0be6b000-0be75000 rw-p 00000000 00:00 0
+0c07c000-0c07e000 r-xp 00000000 fc:0f 26767      /usr/lib/ModelCautionConfig.so
+0c07e000-0c085000 ---p 00002000 fc:0f 26767      /usr/lib/ModelCautionConfig.so
+0c085000-0c086000 rw-p 00001000 fc:0f 26767      /usr/lib/ModelCautionConfig.so
+0c086000-0c096000 rw-p 00000000 00:00 0
+0c299000-0c333000 r-xp 00000000 fc:0f 26848      /usr/lib/libNetService.so
+0c333000-0c33a000 ---p 0009a000 fc:0f 26848      /usr/lib/libNetService.so
+0c33a000-0c342000 rw-p 00099000 fc:0f 26848      /usr/lib/libNetService.so
+0c342000-0c351000 rw-p 00000000 00:00 0
+0c554000-0c57b000 r-xp 00000000 fc:0f 26758      /usr/lib/libssh2.so.1.0.1
+0c57b000-0c582000 ---p 00027000 fc:0f 26758      /usr/lib/libssh2.so.1.0.1
+0c582000-0c583000 rw-p 00026000 fc:0f 26758      /usr/lib/libssh2.so.1.0.1
+0c583000-0c58d000 rw-p 00000000 00:00 0
+0cd92000-0cdf3000 r-xp 00000000 fc:0f 26671      /usr/lib/libcurl.so.4.8.0
+0cdf3000-0cdfa000 ---p 00061000 fc:0f 26671      /usr/lib/libcurl.so.4.8.0
+0cdfa000-0cdfe000 rw-p 00060000 fc:0f 26671      /usr/lib/libcurl.so.4.8.0
+0d08a000-0d090000 r-xp 00000000 fc:0f 26636      /usr/lib/libInfraNetConnectionManager.so
+0d090000-0d097000 ---p 00006000 fc:0f 26636      /usr/lib/libInfraNetConnectionManager.so
+0d097000-0d098000 rw-p 00005000 fc:0f 26636      /usr/lib/libInfraNetConnectionManager.so
+0d09a000-0d09b000 ---p 00000000 00:00 0
+0d4a2000-0d4b8000 r-xp 00000000 fc:0f 26781      /usr/lib/CautionRsrcConfig.so
+0d4b8000-0d4bf000 ---p 00016000 fc:0f 26781      /usr/lib/CautionRsrcConfig.so
+0d4bf000-0d4c8000 rw-p 00015000 fc:0f 26781      /usr/lib/CautionRsrcConfig.so
+0f2c2000-0f2fc000 r-xp 00000000 fc:0f 26667      /usr/lib/libInfraBluetoothLowEnergy.so
+0f2fc000-0f303000 ---p 0003a000 fc:0f 26667      /usr/lib/libInfraBluetoothLowEnergy.so
+0f303000-0f30a000 rw-p 00039000 fc:0f 26667      /usr/lib/libInfraBluetoothLowEnergy.so
+0f30a000-0f34e000 rw-p 00000000 00:00 0
+1436c000-14bb6000 r-xp 00000000 fc:0f 26841      /usr/lib/viewUnified2.so
+14bb6000-14bbd000 ---p 0084a000 fc:0f 26841      /usr/lib/viewUnified2.so
+14bbd000-14dce000 rw-p 00849000 fc:0f 26841      /usr/lib/viewUnified2.so
+14dce000-14dfa000 rw-p 00000000 00:00 0
+14dfa000-156f9000 r-xp 00000000 fc:0f 26731      /usr/lib/CautionConfig.so
+156f9000-15700000 ---p 008ff000 fc:0f 26731      /usr/lib/CautionConfig.so
+15700000-157be000 rw-p 008fe000 fc:0f 26731      /usr/lib/CautionConfig.so
+157be000-15871000 rw-p 00000000 00:00 0
