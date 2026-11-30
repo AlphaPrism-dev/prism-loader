@@ -102,8 +102,11 @@ fi
 arm-linux-gnueabi-ld --build-id=none -T "$D/core.ld" "$OUT/core.o" -o "$OUT/core.elf" \
     "$(arm-linux-gnueabi-gcc -mthumb -print-libgcc-file-name)"
 
+# Disassembly checks read the whole objdump output first: 'objdump | grep -q' under pipefail lets grep's
+# early exit SIGPIPE objdump, and the failed pipeline then reads as "no match".
 for f in "$OUT/shim.elf" "$OUT/core.elf"; do
-    if arm-linux-gnueabi-objdump -d "$f" | grep -qE "<(memcpy|memset|__aeabi_[a-z]*div[a-z]*)>"; then
+    dis=$(arm-linux-gnueabi-objdump -d "$f")
+    if grep -E "<(memcpy|memset|__aeabi_[a-z]*div[a-z]*)>" <<< "$dis"; then
         echo "Unexpected runtime helper in $f" >&2
         exit 1
     fi
@@ -175,9 +178,10 @@ if [[ "$TARGET" == "ilce_7m3" ]]; then
         --on hello_opts --off hello_opts --bss 8 --submenu-bss-off 0 --submenu-cfg hello_opts_cfg \
         --submenu-item "Greeting:0:Hi|Hello|Hey" --submenu-item "Repeat:1:1x|2x|3x" \
         --out "$OUT/HelloOptions.mod" > /dev/null
+    # No address column: offsets such as "d18:" would otherwise read as register d18.
     for f in "$OUT/shim.elf" "$OUT/core.elf" "$OUT/hello_mod.elf"; do
-        # Match the instruction column only. Address labels such as "d18:" are not NEON registers.
-        if arm-linux-gnueabi-objdump -d "$f" | awk -F'\t' 'NF>=3 {print $3}' | grep -qE $'(vld[1-4]|vst[1-4]|vdup|vmov\\.i|vorr|veor|vadd\\.i)|[[:space:],{]q[0-9]+|[[:space:],{]d(1[6-9]|2[0-9]|3[01])\\b'; then
+        dis=$(arm-linux-gnueabi-objdump -d --no-addresses --no-show-raw-insn "$f")
+        if grep -E $'\t(vld[1-4]|vst[1-4]|vdup|vmov\\.i|vorr|veor|vadd\\.i)|[[:space:],{]q[0-9]+|[[:space:],{]d(1[6-9]|2[0-9]|3[01])\\b' <<< "$dis"; then
             echo "NEON instruction in $f" >&2
             exit 1
         fi

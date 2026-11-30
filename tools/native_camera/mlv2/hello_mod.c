@@ -29,10 +29,14 @@ static int hello_sc3(int n, int a, int b, int c) {
     return r0;
 }
 
-/* Last decimal digit without libgcc (the CI link is -nostdlib). */
-static char hello_digit(int value) {
-    int v = value < 0 ? -value : value;
-    while (v >= 10) v -= 10;
+/* Last decimal digit without '%': gcc -Os lowers 'x % 10' to a __aeabi_idivmod call, and a SMOD v2
+ * mod links without libgcc. The empty asm keeps gcc from turning the loop back into a modulo
+ * (final value replacement). Callers pass submenu indices from __smod_bss (uint8_t, 0..255). */
+static char hello_digit(uint32_t v) {
+    while (v >= 10u) {
+        v -= 10u;
+        __asm__("" : "+r"(v));
+    }
     return (char)('0' + v);
 }
 
@@ -47,9 +51,9 @@ static void hello_log(const char *tag, const char *word, int a, int b) {
     while (*word && n < 52u) buf[n++] = *word++;
     if (a >= 0) {
         buf[n++] = ' ';
-        buf[n++] = hello_digit(a);
+        buf[n++] = hello_digit((uint32_t)a);
         buf[n++] = ',';
-        buf[n++] = hello_digit(b);
+        buf[n++] = hello_digit((uint32_t)b);
     }
     buf[n++] = '\n';
     int fd = hello_sc3(5, (int)path, 0x441 /* O_WRONLY | O_CREAT | O_APPEND */, 0644);
