@@ -33,6 +33,11 @@
 #define HOOK_SET_ROOT_OFF  0x56e8aa
 #define HOOK_REFRESH_OFF   0x56ea00
 #define HOOK_OPEN_ITEM_OFF 0x56efb0
+#elif defined(MLV2_TARGET_ZVE10)
+/* ZV-E10 2.02 (E2770): initMenuDataForList, row draw and openLevel2Popup. */
+#define HOOK_SET_ROOT_OFF  0x861ee8
+#define HOOK_REFRESH_OFF   0x862320
+#define HOOK_OPEN_ITEM_OFF 0x86292c
 #else
 #define HOOK_SET_ROOT_OFF  0x5ab654
 #define HOOK_REFRESH_OFF   0x5aba80
@@ -104,6 +109,12 @@ ml_orig_refresh:
     add r7, sp, #16
     mov r4, r0
     add.w r0, r7, #24
+#elif defined(MLV2_TARGET_ZVE10)
+    /* ZV-E10 2.02 frame: sub sp, #0x74; add r7, sp, #0x18; mov r5, r0; add.w r0, r7, #0x24 */
+    sub sp, #116
+    add r7, sp, #24
+    mov r5, r0
+    add.w r0, r7, #36
 #else
     sub sp, #108
     add r7, sp, #24

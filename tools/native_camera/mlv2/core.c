@@ -102,7 +102,7 @@ typedef struct {
 #define CTX_BYTES ((sizeof(Ctx) + 0xfffu) & ~0xfffu)
 
 #if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
-    !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A)
+    !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && !defined(MLV2_TARGET_ZVE10)
 /* ---- CTX_VERSION 2 layout (mlv2-layout-build-4 on ILCE-6400, for live upgrade) ---- */
 #define V2_MAX_MODS  12u
 #define V2_MAX_PAGES 2u
@@ -229,7 +229,7 @@ static int node_int_prop(Node *n, int32_t prop, int32_t *out) {
  * ILCE-6400 2.00 public updater build 8.2.5.7 the lookup sits 0x70 later (MTL_HOOK_ADDR_FW200). */
 static int mtl_present(void) {
 #if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3) || \
-    defined(MLV2_TARGET_ILCE7RM3A)
+    defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10)
     return 0;   /* a6100/a7c have no v1 ModsTabLook hook; always use the sixth tab's icon */
 #else
     if (!core_libobj_ok) return 0;
@@ -830,6 +830,12 @@ static const char *state_text_top(const Mod *m) {
 #define REF_OP_NEW       (REF_LIBOBJ_BASE + 0x000fd25cu)
 #define REF_EV_CTOR      (REF_LIBOBJ_BASE + 0x0082d09du)
 #define REF_EVMGR_PUSH   (REF_LIBOBJ_BASE + 0x0082e649u)
+#elif defined(MLV2_TARGET_ZVE10)
+/* libObj.so bc0deb2f... (ZV-E10 2.02, E2770): g_pEvtMgr .bss, _Znwj ARM PLT entry, Event::Event, EventManager::push. */
+#define REF_EVMGR_DIRECT (REF_LIBOBJ_BASE + 0x1492098u)
+#define REF_OP_NEW       (REF_LIBOBJ_BASE + 0x00108e0cu)
+#define REF_EV_CTOR      (REF_LIBOBJ_BASE + 0x008a01e9u)
+#define REF_EVMGR_PUSH   (REF_LIBOBJ_BASE + 0x008a1795u)
 #else
 #define REF_EVMGR_SLOT   0x07089984u
 #define REF_OP_NEW       0x05e15974u
@@ -840,8 +846,7 @@ static const char *state_text_top(const Mod *m) {
 static int post_menu_key(void) {
     if (!core_libobj_ok) return 0;
     uint32_t b = core_libobj_bias;
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3) || \
-    defined(MLV2_TARGET_ILCE7RM3A)
+#ifdef REF_EVMGR_DIRECT
     uint32_t mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT + b);
 #else
     uint32_t slot = *(volatile uint32_t *)(REF_EVMGR_SLOT + b);
@@ -1297,7 +1302,7 @@ int core_init(ShimState *s) {
     Ctx *c = (Ctx *)s->ctx;
     if (c && (c->magic != CTX_MAGIC || c->version != CTX_VERSION)) {
 #if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
-    !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A)
+    !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && !defined(MLV2_TARGET_ZVE10)
         if (c->magic == CTX_MAGIC && c->version == 2u) {
             V2Ctx *v2 = (V2Ctx *)c;
             if (v2->mod_count > V2_MAX_MODS) { ml_log("core_refuse", v2->version); return -1; }

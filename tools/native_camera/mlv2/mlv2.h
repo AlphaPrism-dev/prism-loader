@@ -73,6 +73,18 @@
 #define MLV2_ROW_LABEL        0x7a8u
 #define MLV2_ROW_VALUE        0xb18u
 #define MLV2_MENU_TABBAR_ICON 0x960u
+#elif defined(MLV2_TARGET_ZVE10)
+/* ZV-E10 2.02, build 8.2.7.6 (viewUnified2.so bdf0690f..., E2770, zve10_layout.py). Reference bases
+ * are the ILCE-6400 ones; the guard and the core take the live bases from /proc/<pid>/maps. The
+ * PAS_MenuListTab and PAS_BtnPopup members are the ILCE-6400 ones (default block below). */
+#define MLV2_REF_VIEW_BASE    0x155e6000u
+#define MLV2_REF_TESTCMD_BASE 0x05660000u
+#define MLV2_SET_TEXT_OFF     0x1871d0u   /* GEN_Label::setTextDirect@plt (Thumb veneer) */
+#define MLV2_SET_MODE_OFF     0x18e248u   /* ux::wgtsys::Widget::setMode@plt (Thumb veneer) */
+/* PAS_MenuListTab refresh(menu): binding 0x861bbc + tab bar, page dots, rows 0x862320 (vtable word 0xc09fd8). */
+#define MLV2_MENU_REFRESH_OFF 0x8629f8u
+#define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xe4fb10u)   /* end of .bss (0xda7230 + 0xa88e0) */
+#define MLV2_REF_SHIM_ADDR    0x05662800u
 #else
 #define MLV2_REF_VIEW_BASE    0x155e6000u
 #define MLV2_REF_TESTCMD_BASE 0x05660000u
