@@ -78,6 +78,15 @@
 #define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0x790e64u)
 #define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0x790de4u)
 #define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0x790e64u)
+#elif defined(MLV2_TARGET_ILCE7RM3A)
+/* ILCE-7RM3A 8.2.6.0 viewUnified2.so e2ebab96... (E2768, ilce7rm3a_layout.py). */
+#define HOOK_SET_ROOT         (REF_VIEW_BASE + 0x56e8aau)
+#define HOOK_REFRESH          (REF_VIEW_BASE + 0x56ea00u)
+#define HOOK_OPEN_ITEM        (REF_VIEW_BASE + 0x56efb0u)
+#define RECT_TBL1_SLOT6       (REF_VIEW_BASE + 0x77c6fcu)
+#define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0x77c77cu)
+#define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0x77c6fcu)
+#define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0x77c77cu)
 #else
 #define HOOK_SET_ROOT         0x15b91654u
 #define HOOK_REFRESH          0x15b91a80u
@@ -93,8 +102,9 @@
 #endif
 #define MAX_RELOCS            256u
 
-#ifdef MLV2_TARGET_ILCE7M3
-/* 4.04: root at menu + 0x181ac; refresh frame 0x5c/0x10; openLevel2Popup prologue. */
+#if defined(MLV2_TARGET_ILCE7M3) || defined(MLV2_TARGET_ILCE7RM3A)
+/* 4.04: root at menu + 0x181ac; refresh frame 0x5c/0x10; openLevel2Popup prologue. The ILCE-7RM3A
+ * sites hold the same bytes (E2768). */
 static const unsigned char orig_set_root[16] = {
     0x04, 0x46, 0x00, 0xaf, 0x51, 0xb1, 0x00, 0xf5, 0xc0, 0x33, 0x03, 0xf5, 0xd6, 0x73, 0x19, 0x60};
 static const unsigned char orig_refresh[16] = {
