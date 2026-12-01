@@ -228,6 +228,13 @@ packed with `--reloc-layout` carry a library relocation table that the core appl
 At zero bias every step equals the earlier behavior. Build `artifacts/tests/mlv2-layout-build-2` and
 `mtf-v2-reloc-build-1` ran in the QEMU Sony menu; they have not run on the camera.
 
+A reference layout may have a `<stem>.bss.json` sidecar (`tools/research/layout_bss_caps.py`, pinned to the
+layout's SHA-256). With it, `pack_mod_v2` ends each library range at the library's own ELF bss instead of
+absorbing the whole anonymous mapping that follows it, which can be a neighbour that changes from boot to boot
+([E0811](evidence/0811-ilce-7m3-jiritsu-ram-route-and-read-only-partition-capture-on-the-camera.md): 27 of 90
+ILCE-7M3 libraries). `reference_layout_ilce7m3.txt` has one; E0811 also checked that layout against a live
+`im.elf` on the camera (90/90 libraries).
+
 SMOD v2 flag 8 (`SMOD_V2_FLAG_AUTO_ON`): the core switches the mod ON the first time it lists the
 file. ModsTabLook ships this way for QEMU (`mods/mods_tab_look/build_mtl_v2_wsl.sh`). When the
 ModsTabLook hook is absent, the core gives the Mods tab the sixth tab's icon.
