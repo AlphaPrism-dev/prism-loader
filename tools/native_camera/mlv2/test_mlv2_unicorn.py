@@ -49,6 +49,7 @@ class Camera:
         self.files = dict(files)
         self.fds, self.next_fd, self.mm_next = {}, 3, MMAP0
         self.texts, self.log, self.calls = [], [], []
+        self.oril_b8, self.oril_bc, self.oril_valid = 0x644F1000, 0x000D0798, True
         m = self.m = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_THUMB)
         m.mem_map(self.shim_at & ~0xfff, 0x2000, uc.UC_PROT_READ | uc.UC_PROT_EXEC)   # RX like the real cave
         m.mem_write(self.shim_at, self.shim_image or shim_code)
@@ -121,6 +122,8 @@ class Camera:
             path = bytes(m.mem_read(a[0], 80)).split(b"\0")[0].decode()
             if path.endswith("mod_loader.log"):
                 res = 99
+            elif path == "/dev/mem":
+                res = self.next_fd; self.next_fd += 1; self.fds[res] = ["devmem", 0, 0]
             elif path == "/tmp_bt/mlv2/sd-stopped" and a[1] == 0x441:
                 self.files[path] = b""
                 res = self.next_fd; self.next_fd += 1; self.fds[res] = ["file", b"", 0]
@@ -178,7 +181,20 @@ class Camera:
             path = bytes(m.mem_read(a[0], 80)).split(b"\0")[0].decode()
             res = 0 if self.files.pop(path, None) is not None else -2
         elif n == 192:
-            res = self.mmap(a[1])
+            if a[4] in self.fds and self.fds[a[4]][0] == "devmem":
+                if a[5] == (0x035C6000 >> 12) and self.oril_valid:
+                    pg = self.mmap(4096)
+                    hdr = bytearray(4096)
+                    struct.pack_into("<3I", hdr, 0, 0xEA00000A, 0x4C49524F, 4)
+                    struct.pack_into("<2I", hdr, 0xB8, self.oril_b8, self.oril_bc)
+                    m.mem_write(pg, bytes(hdr))
+                    res = pg
+                else:
+                    res = 0xFFFFFFFF
+            else:
+                res = self.mmap(a[1])
+        elif n == 91:
+            res = 0
         elif n == 125:
             m.mem_protect(a[0], a[1], uc.UC_PROT_ALL); res = 0
         elif n == 242:
@@ -822,5 +838,83 @@ cam.press(0)  # < Back
 check([t for off, t in cam.texts if off == 0x5470][-1] == "Mods" and
       [t for off, t in cam.texts if off == 0x9350 + 0xB60][-1] == "Look Beta",
       "returning to Mods shows active mod name on the folder row")
+
+print("Scenario 19: SMOD v2 TGT1 multi-target detection, word patching, bss handoff, and fail-closed refusal")
+tgt_code = struct.pack("<HHI", 0x4770, 0xBF00, 0x00000000)
+
+def make_tgt_mod(corrupt_fnv=False):
+    hdr = struct.pack("<III32s6I", 0x444F4D53, 2, 64, b"UniMod".ljust(32, b"\0"),
+                      len(tgt_code), fnv1a_32(tgt_code), 16, 1, 0, 0)
+    t_body = bytearray(struct.pack("<IHHII", 0x31544754, 2, 0, 0, 0))
+    lib_name = b"libObj.so".ljust(24, b"\0")
+    tmpl = b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf" + struct.pack("<I", 1)
+    for b8, bc, h_off, w_val in ((0x644F1000, 0x000D0798, 0x200, 0x210),
+                                 (0x644D3380, 0x000CEE64, 0x300, 0x310)):
+        t_body += struct.pack("<IIBBH", b8, bc, 1, 1, 0)
+        t_body += struct.pack("<24sIBBH16s16s", lib_name, h_off, 12, 8, 0,
+                              ORIG12.ljust(16, b"\0"), tmpl.ljust(16, b"\0"))
+        t_body += struct.pack("<I24sI", 4, lib_name, w_val)
+    fnv = fnv1a_32(bytes(t_body)) ^ (1 if corrupt_fnv else 0)
+    return hdr + tgt_code + bytes(t_body) + struct.pack("<I", fnv)
+
+libobj_live = 0x05D28000
+for oril_pair, exp_idx, exp_hook, exp_other, exp_word in (
+    ((0x644F1000, 0x000D0798), 0, libobj_live + 0x200, libobj_live + 0x300, libobj_live + 0x210),
+    ((0x644D3380, 0x000CEE64), 1, libobj_live + 0x300, libobj_live + 0x200, libobj_live + 0x310),
+):
+    c19 = Camera({
+        "/tmp_bt/mlv2/core.bin": core_bin,
+        "/tmp_bt/mods/UniMod.mod": make_tgt_mod(),
+        "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+    })
+    c19.oril_b8, c19.oril_bc = oril_pair
+    c19.m.mem_map(libobj_live, 0x1000)
+    c19.m.mem_map(0x064C5000, 0x2000)
+    c19.m.mem_write(libobj_live + 0x200, ORIG12)
+    c19.m.mem_write(libobj_live + 0x300, ORIG12)
+    c19.open_menu()
+    c19.press(0)
+    texts = [t for _, t in c19.texts]
+    check(any("ON" in t for t in texts), f"TGT1 target {exp_idx} enabled ON ({texts})")
+    check(bytes(c19.m.mem_read(exp_hook, 12))[:8] == b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf",
+          f"TGT1 target {exp_idx} patched its hook")
+    check(bytes(c19.m.mem_read(exp_other, 12)) == ORIG12,
+          f"TGT1 target {exp_idx} left other target untouched")
+    mod_base = int([l.split()[1] for l in c19.log if l.startswith("mod_on ")][0], 16)
+    check(struct.unpack("<I", c19.m.mem_read(mod_base + 4, 4))[0] == exp_word,
+          f"TGT1 target {exp_idx} patched word at code+4")
+    check(struct.unpack("<I", c19.m.mem_read(mod_base + len(tgt_code), 4))[0] == exp_idx,
+          f"TGT1 target {exp_idx} wrote target_idx to __smod_bss")
+    c19.press(0)
+    check(bytes(c19.m.mem_read(exp_hook, 12)) == ORIG12,
+          f"TGT1 target {exp_idx} OFF reverts hook")
+
+# Unknown ORIL fails closed (tgt_nomatch, ERR, zero patches)
+c_bad = Camera({
+    "/tmp_bt/mlv2/core.bin": core_bin,
+    "/tmp_bt/mods/UniMod.mod": make_tgt_mod(),
+    "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+})
+c_bad.oril_b8, c_bad.oril_bc = 0x11111111, 0x22222222
+c_bad.m.mem_map(libobj_live, 0x1000)
+c_bad.m.mem_map(0x064C5000, 0x2000)
+c_bad.m.mem_write(libobj_live + 0x200, ORIG12)
+texts = c_bad.open_menu()
+check(any(l.startswith("tgt_nomatch") for l in c_bad.log) and any("ERR" in t for t in texts),
+      f"unknown ORIL logged tgt_nomatch and shows ERR ({texts})")
+c_bad.press(0)
+check(bytes(c_bad.m.mem_read(libobj_live + 0x200, 12)) == ORIG12,
+      "unknown ORIL refuses toggle and leaves hook bytes untouched")
+
+# Corrupt TGT1 FNV is rejected at scan
+c_fnv = Camera({
+    "/tmp_bt/mlv2/core.bin": core_bin,
+    "/tmp_bt/mods/UniMod.mod": make_tgt_mod(corrupt_fnv=True),
+    "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+})
+c_fnv.m.mem_map(libobj_live, 0x1000)
+c_fnv.m.mem_map(0x064C5000, 0x2000)
+texts = c_fnv.open_menu()
+check(any("No mods found" in t for t in texts), f"corrupt TGT1 FNV rejected ({texts})")
 
 print("ALL SCENARIOS PASSED")

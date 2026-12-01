@@ -150,6 +150,15 @@ typedef struct __attribute__((packed)) {
 #define SMOD_SUBMENU_MAGIC        0x554e4d53u   /* "SMNU" */
 #define SMOD_SUBMENU_MAX_ITEMS    8u
 #define SMOD_SUBMENU_MAX_OPTS     6u
+/* flags bit 6: a multi-target descriptor table ("TGT1") follows the code (and RLC1/SMNU if set):
+ *   SmodTargetHeader (16 bytes) + target_count x (SmodTargetEntry + hooks + word_patches) + fnv1a_32.
+ * Each entry carries (oril_b8, oril_bc), library-relative hooks, and optional 32-bit word patches
+ * applied after the code FNV check. Requires SmodV2Header.hook_count == 0. */
+#define SMOD_V2_FLAG_TARGETS      64u
+#define SMOD_TARGET_MAGIC         0x31544754u   /* "TGT1" */
+#define SMOD_MAX_TARGETS          16u
+#define SMOD_MAX_TARGET_PATCHES   8u
+#define SMOD_TARGET_NO_BSS        0xffffffffu
 #define SMOD_RELOC_MAGIC      0x31434c52u   /* "RLC1" */
 #define SMOD_RELOC_MAX_LIBS   8u
 #define SMOD_RELOC_MAX        1024u
@@ -180,8 +189,34 @@ typedef struct __attribute__((packed)) {
     uint8_t  tmpl[SMOD_MAX_PATCH];
 } SmodV2Hook;
 
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint16_t target_count, flags;
+    uint32_t bss_idx_off, reserved;
+} SmodTargetHeader;
+typedef struct __attribute__((packed)) {
+    uint32_t oril_b8, oril_bc;
+    uint8_t  hook_count, patch_count;
+    uint16_t reserved;
+} SmodTargetEntry;
+typedef struct __attribute__((packed)) {
+    char     lib_name[24];
+    uint32_t lib_off;
+    uint8_t  patch_size, fixup_off;
+    uint16_t reserved;
+    uint8_t  orig_bytes[SMOD_MAX_PATCH];
+    uint8_t  tmpl[SMOD_MAX_PATCH];
+} SmodTargetHook;
+typedef struct __attribute__((packed)) {
+    uint32_t code_off;
+    char     lib_name[24];
+    uint32_t value;
+} SmodTargetWord;
+
 _Static_assert(sizeof(SmodV1Header) == 68 && sizeof(SmodV2Header) == 68, "SMOD header size");
 _Static_assert(sizeof(SmodV1Hook) == 40 && sizeof(SmodV2Hook) == 40, "SMOD hook size");
 _Static_assert(sizeof(SmodSubmenuHeader) == 12 && sizeof(SmodSubmenuItem) == 136, "SMNU layout");
+_Static_assert(sizeof(SmodTargetHeader) == 16 && sizeof(SmodTargetEntry) == 12, "TGT1 header size");
+_Static_assert(sizeof(SmodTargetHook) == 64 && sizeof(SmodTargetWord) == 32, "TGT1 record size");
 
 #endif

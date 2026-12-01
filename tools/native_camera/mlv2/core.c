@@ -22,7 +22,7 @@
 #include "../mods_tab_look_layout.h"
 
 #define CTX_MAGIC    0x58544332u  /* "2CTX" */
-#define CTX_VERSION  4u
+#define CTX_VERSION  5u
 #define MAX_MODS     16u
 #define MAX_PAGES    3u
 #define MAX_FOLDERS  4u
@@ -66,6 +66,8 @@ typedef struct {
     uint8_t  sub_vals[SMOD_SUBMENU_MAX_ITEMS];
     uint32_t sub_cfg_off;
     SmodSubmenuItem sub_items[SMOD_SUBMENU_MAX_ITEMS];
+    uint8_t  has_target, tgt_idx, tgt_pad[2];
+    uint32_t tgt_off, tgt_bss_off;
 } Mod;
 
 typedef struct {
@@ -97,6 +99,8 @@ typedef struct {
     uint8_t  in_folder;
     void **original_children;
     int32_t original_child_count;
+    uint8_t  oril_checked, oril_ok, oril_pad[2];
+    uint32_t oril_b8, oril_bc;
 } Ctx;
 
 #define CTX_BYTES ((sizeof(Ctx) + 0xfffu) & ~0xfffu)
@@ -405,8 +409,158 @@ static int submenu_parse(int fd, Mod *m) {
     return 1;
 }
 
+static uint32_t maps_lib_base(const char *name) {
+    SmodRelocLib lib;
+    uint32_t base = 0;
+    ml_memset(&lib, 0, sizeof(lib));
+    for (uint32_t i = 0; i < 23u && name[i]; i++) lib.name[i] = name[i];
+    return maps_bases(&lib, 1u, &base) ? base : 0u;
+}
+
+static int read_oril_id(Ctx *c) {
+    if (c->oril_checked) return c->oril_ok;
+    c->oril_checked = 1u;
+    c->oril_ok = 0u;
+    int fd = ml_open("/dev/mem", ML_O_RDONLY | ML_O_SYNC);
+    if (fd < 0) { ml_log("oril_err", 1u); return 0; }
+    uint32_t pg = ml_mmap_ro_page(fd, 0x035C6000u >> 12);
+    if (!pg) { ml_close(fd); ml_log("oril_err", 2u); return 0; }
+    const volatile uint32_t *w = (const volatile uint32_t *)pg;
+    if (w[0] == 0xEA00000Au && w[1] == 0x4C49524Fu && w[2] == 4u) {
+        c->oril_b8 = w[0xB8u / 4u];
+        c->oril_bc = w[0xBCu / 4u];
+        c->oril_ok = 1u;
+        ml_log("oril_id", c->oril_b8);
+    } else {
+        ml_log("oril_err", 3u);
+    }
+    ml_munmap(pg, 4096u);
+    ml_close(fd);
+    return c->oril_ok;
+}
+
+/* Parse SMOD_V2_FLAG_TARGETS ("TGT1") trailer at file_off. Returns 1 if well-formed
+ * (setting m->invalid=1 if no target matches or a library is unmapped), 0 if corrupt. */
+static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
+    if (m->hook_count != 0u) return 0;
+    SmodTargetHeader th;
+    if (ml_read(fd, &th, sizeof(th)) != (int)sizeof(th) || th.magic != SMOD_TARGET_MAGIC) return 0;
+    if (!th.target_count || th.target_count > SMOD_MAX_TARGETS) return 0;
+    if (th.bss_idx_off != SMOD_TARGET_NO_BSS &&
+        ((th.bss_idx_off & 3u) || th.bss_idx_off + 4u > m->extra_size))
+        return 0;
+    uint32_t h = ml_fnv1a((const uint8_t *)&th, sizeof(th));
+    int matched_idx = -1;
+    uint8_t matched_hooks = 0u;
+    SmodTargetHook sel_hooks[SMOD_MAX_HOOKS];
+    int have_oril = read_oril_id(c);
+    for (uint32_t ti = 0; ti < th.target_count; ti++) {
+        SmodTargetEntry te;
+        if (ml_read(fd, &te, sizeof(te)) != (int)sizeof(te)) return 0;
+        h = ml_fnv1a_more(h, (const uint8_t *)&te, sizeof(te));
+        if ((!te.oril_b8 && !te.oril_bc) || te.hook_count > SMOD_MAX_HOOKS ||
+            te.patch_count > SMOD_MAX_TARGET_PATCHES)
+            return 0;
+        int is_match = have_oril && matched_idx < 0 &&
+                       te.oril_b8 == c->oril_b8 && te.oril_bc == c->oril_bc;
+        for (uint32_t hi = 0; hi < te.hook_count; hi++) {
+            SmodTargetHook hk;
+            if (ml_read(fd, &hk, sizeof(hk)) != (int)sizeof(hk)) return 0;
+            h = ml_fnv1a_more(h, (const uint8_t *)&hk, sizeof(hk));
+            if (!hk.patch_size || hk.patch_size > SMOD_MAX_PATCH ||
+                (hk.fixup_off != SMOD_V2_NO_FIXUP && (uint32_t)hk.fixup_off + 4u > hk.patch_size))
+                return 0;
+            hk.lib_name[23] = 0;
+            if (is_match) ml_memcpy(&sel_hooks[hi], &hk, sizeof(hk));
+        }
+        for (uint32_t pi = 0; pi < te.patch_count; pi++) {
+            SmodTargetWord wp;
+            if (ml_read(fd, &wp, sizeof(wp)) != (int)sizeof(wp)) return 0;
+            h = ml_fnv1a_more(h, (const uint8_t *)&wp, sizeof(wp));
+            if ((wp.code_off & 3u) || wp.code_off + 4u > m->code_size) return 0;
+        }
+        if (is_match) {
+            matched_idx = (int)ti;
+            matched_hooks = te.hook_count;
+        }
+    }
+    uint32_t want = 0;
+    if (ml_read(fd, &want, 4u) != 4 || want != h) return 0;
+    if (matched_idx < 0) {
+        m->invalid = 1u;
+        ml_log("tgt_nomatch", have_oril ? c->oril_b8 : 0u);
+        return 1;
+    }
+    for (uint32_t hi = 0; hi < matched_hooks; hi++) {
+        uint32_t base = maps_lib_base(sel_hooks[hi].lib_name);
+        if (!base) {
+            m->invalid = 1u;
+            ml_log("tgt_nolib", hi);
+            return 1;
+        }
+        m->hooks[hi].target = base + sel_hooks[hi].lib_off;
+        m->hooks[hi].size = sel_hooks[hi].patch_size;
+        m->hooks[hi].fixup = sel_hooks[hi].fixup_off;
+        ml_memcpy(m->hooks[hi].orig, sel_hooks[hi].orig_bytes, SMOD_MAX_PATCH);
+        ml_memcpy(m->hooks[hi].patch, sel_hooks[hi].tmpl, SMOD_MAX_PATCH);
+    }
+    m->hook_count = matched_hooks;
+    m->has_target = 1u;
+    m->tgt_idx = (uint8_t)matched_idx;
+    m->tgt_off = file_off;
+    m->tgt_bss_off = th.bss_idx_off;
+    return 1;
+}
+
+static int targets_apply_words(const Mod *m, uint8_t *dst) {
+    int fd = ml_open(m->path, ML_O_RDONLY);
+    if (fd < 0) return 3;
+    ml_lseek(fd, m->tgt_off);
+    SmodTargetHeader th;
+    if (ml_read(fd, &th, sizeof(th)) != (int)sizeof(th) || th.magic != SMOD_TARGET_MAGIC ||
+        m->tgt_idx >= th.target_count) {
+        ml_close(fd);
+        return 9;
+    }
+    uint32_t h = ml_fnv1a((const uint8_t *)&th, sizeof(th));
+    SmodTargetWord sel_words[SMOD_MAX_TARGET_PATCHES];
+    uint8_t sel_nwords = 0u;
+    for (uint32_t ti = 0; ti < th.target_count; ti++) {
+        SmodTargetEntry te;
+        if (ml_read(fd, &te, sizeof(te)) != (int)sizeof(te)) { ml_close(fd); return 9; }
+        h = ml_fnv1a_more(h, (const uint8_t *)&te, sizeof(te));
+        for (uint32_t hi = 0; hi < te.hook_count; hi++) {
+            SmodTargetHook hk;
+            if (ml_read(fd, &hk, sizeof(hk)) != (int)sizeof(hk)) { ml_close(fd); return 9; }
+            h = ml_fnv1a_more(h, (const uint8_t *)&hk, sizeof(hk));
+        }
+        for (uint32_t pi = 0; pi < te.patch_count; pi++) {
+            SmodTargetWord wp;
+            if (ml_read(fd, &wp, sizeof(wp)) != (int)sizeof(wp)) { ml_close(fd); return 9; }
+            h = ml_fnv1a_more(h, (const uint8_t *)&wp, sizeof(wp));
+            if (ti == m->tgt_idx && pi < SMOD_MAX_TARGET_PATCHES) {
+                wp.lib_name[23] = 0;
+                ml_memcpy(&sel_words[sel_nwords++], &wp, sizeof(wp));
+            }
+        }
+    }
+    uint32_t want = 0;
+    if (ml_read(fd, &want, 4u) != 4 || want != h) { ml_close(fd); return 9; }
+    ml_close(fd);
+    for (uint32_t pi = 0; pi < sel_nwords; pi++) {
+        uint32_t val = sel_words[pi].value;
+        if (sel_words[pi].lib_name[0]) {
+            uint32_t base = maps_lib_base(sel_words[pi].lib_name);
+            if (!base) return 10;
+            val += base;
+        }
+        ml_memcpy(dst + sel_words[pi].code_off, &val, 4u);
+    }
+    return 0;
+}
+
 /* Parse one .mod header into m; returns 1 if valid. */
-static int parse_mod(const char *path, Mod *m) {
+static int parse_mod(Ctx *c, const char *path, Mod *m) {
     int fd = ml_open(path, ML_O_RDONLY);
     if (fd < 0) return 0;
     uint8_t hdr[68];
@@ -463,18 +617,21 @@ static int parse_mod(const char *path, Mod *m) {
             ml_memcpy(m->hooks[i].patch, hk.tmpl, SMOD_MAX_PATCH);
         }
         m->data_off = 68u + m->hook_count * 40u;
+        uint32_t trailer_off = m->data_off + m->code_size;
         if (ok && (m->flags & SMOD_V2_FLAG_RELOC)) {
             SmodRelocLib libs[SMOD_RELOC_MAX_LIBS];
             uint32_t bias[SMOD_RELOC_MAX_LIBS];
-            ml_lseek(fd, m->data_off + m->code_size);
+            ml_lseek(fd, trailer_off);
             uint32_t nlib = 0;
             int nrel = reloc_apply(fd, m->code_size, 0, libs, bias, &nlib);
             if (nrel == -2) {
                 m->invalid = 1;               /* a listed library is not mapped: shown as ERR */
                 ml_log("reloc_nolib", 0);
+                trailer_off = 0u;
             } else if (nrel < 0) {
                 ok = 0;
             } else {
+                trailer_off += 8u + nlib * (uint32_t)sizeof(SmodRelocLib) + (uint32_t)nrel * 4u + 4u;
                 for (uint32_t i = 0; i < m->hook_count; i++)
                     for (uint32_t li = 0; li < nlib; li++)
                         if (m->hooks[i].target >= libs[li].ref_lo && m->hooks[i].target < libs[li].ref_hi) {
@@ -486,10 +643,16 @@ static int parse_mod(const char *path, Mod *m) {
         if (ok && (m->flags & SMOD_V2_FLAG_SUBMENU)) {
             if (m->flags & SMOD_V2_FLAG_ACTION) {
                 ok = 0;
-            } else {
-                if (!(m->flags & SMOD_V2_FLAG_RELOC)) ml_lseek(fd, m->data_off + m->code_size);
+            } else if (trailer_off) {
+                ml_lseek(fd, trailer_off);
                 if (!submenu_parse(fd, m)) ok = 0;
+                else trailer_off += (uint32_t)sizeof(SmodSubmenuHeader) +
+                                    (uint32_t)m->sub_count * (uint32_t)sizeof(SmodSubmenuItem) + 4u;
             }
+        }
+        if (ok && (m->flags & SMOD_V2_FLAG_TARGETS) && trailer_off) {
+            ml_lseek(fd, trailer_off);
+            if (!targets_parse(fd, c, m, trailer_off)) ok = 0;
         }
     } else {
         ok = 0;
@@ -529,7 +692,7 @@ static void scan_mods_in(Ctx *c, const char *dir, const char *folder) {
             if (!ends_with_mod(d->name)) continue;
             if (already_listed(c, path)) continue;   /* first folder wins for a given file name */
             Mod *m = &c->scan[c->scan_count];
-            if (parse_mod(path, m)) {
+            if (parse_mod(c, path, m)) {
                 ml_memset(m->folder, 0, sizeof(m->folder));
                 if (folder) {
                     for (uint32_t k = 0; k < 23u && folder[k]; k++) m->folder[k] = folder[k];
@@ -984,6 +1147,10 @@ static int load_code(Mod *m) {
         ml_close(fd);
         if (nrel < 0) return 8;
     }
+    if (m->kind == KIND_V2 && m->has_target) {
+        int trc = targets_apply_words(m, (uint8_t *)dst);
+        if (trc) return trc;
+    }
     ml_flush_all(dst, dst + m->code_size);
     return 0;
 }
@@ -999,6 +1166,11 @@ static void sync_sub_config(const Mod *m) {
  * The caller has checked that every target still holds its original bytes. */
 static void enable_loaded(Mod *m) {
     sync_sub_config(m);
+    if (m->kind == KIND_V2 && m->has_target && m->tgt_bss_off != SMOD_TARGET_NO_BSS && m->addr) {
+        uint32_t *idx_dst = (uint32_t *)(m->addr + m->code_size + m->tgt_bss_off);
+        *idx_dst = (uint32_t)m->tgt_idx;
+        ml_flush_all((uint32_t)idx_dst, (uint32_t)idx_dst + 4u);
+    }
     for (uint32_t h = 0; h < m->hook_count; h++) {
         Hook *hk = &m->hooks[h];
         uint8_t bytes[SMOD_MAX_PATCH];
@@ -1097,7 +1269,7 @@ static void reload_mod(Ctx *c, const char *name) {
     if (i >= c->mod_count || !c->mods[i].enabled) { reload_result("reload_scan", i < c->mod_count); return; }
     Mod *m = &c->mods[i], *n = &c->tmp;
     if (m->invalid) { reload_result("reload_err_state", 0); return; }
-    if (!parse_mod(m->path, n)) { reload_result("reload_err_file", 0); return; }
+    if (!parse_mod(c, m->path, n)) { reload_result("reload_err_file", 0); return; }
     if (n->kind != KIND_V2) { reload_result("reload_err_kind", n->kind); return; }
     n->addr = 0;
     n->map_size = 0;
