@@ -25,7 +25,7 @@ CAUTIONCONFIG_SHA256 = '5ad8746a229da259fe00b297e8f897d682f7ae9a13393025b3d1c95a
 SYSTEM_VERSION = '30110_05.2025031501'   # first line of /version.txt; body code 30110
 
 PLT_STUB_PREFIX = bytes.fromhex('7847c046')   # bx pc; nop (Thumb -> ARM veneer)
-VIEW_RX_FILESZ = 0xB789F0                     # first PT_LOAD (R+X) of viewUnified2.so
+VIEW_RX_FILESZ = 0xB78AF0                     # first PT_LOAD (R+X) of viewUnified2.so: p_filesz
 
 # Hook sites in viewUnified2.so. 'original' is what the guard expects and replaces; 'replay' is what the
 # trampoline re-executes; 'signal' must occur exactly once and contain the site; 'resume' are the
@@ -136,6 +136,9 @@ def verify(image: bytes, expect_sha256: str | None = VIEWUNIFIED2_SHA256) -> dic
     if expect_sha256 is not None and hashlib.sha256(image).hexdigest() != expect_sha256:
         raise LayoutMismatch('viewUnified2.so is not the ZV-E10 2.02 build')
     elf = Elf32Image(image)
+    rx = [s for s in elf.load_segments() if s.p_type == 1 and s.p_flags & 1]
+    if len(rx) != 1 or rx[0].p_offset or rx[0].p_vaddr or rx[0].p_filesz != VIEW_RX_FILESZ:
+        raise LayoutMismatch('viewUnified2.so RX segment is not the expected one')
     out = {}
     for name, row in HOOKS.items():
         off = row['zve10']
