@@ -5,8 +5,10 @@ The model maps the real 7RM3A viewUnified2.so (RX image) and libtestcmd.so at ch
 syscalls (open/openat/read/pread64 on /proc, getdents64, ptrace, wait4, write) are emulated. The guard is the
 build_wsl.sh one, a glibc static executable: every PT_LOAD is mapped, the stack carries an auxiliary vector,
 the ARM kernel user helpers (TLS, cmpxchg) and glibc's start-up syscalls are answered, and VFP is enabled.
-Read-only on host files. Usage: python tools/native_camera/mlv2/test_mlv2_ilce7rm3a_guard_unicorn.py BUILD_DIR LIB_DIR
-(BUILD_DIR from build_wsl.sh --target ilce_7rm3a; LIB_DIR = the 7RM3A /usr/lib files, never committed).
+Read-only on host files. Usage:
+python tools/native_camera/mlv2/test_mlv2_ilce7rm3a_guard_unicorn.py BUILD_DIR LIB_DIR [OTHER_BUILD_DIR...]
+(BUILD_DIR from build_wsl.sh --target ilce_7rm3a; LIB_DIR = the 7RM3A /usr/lib files, never committed;
+each OTHER_BUILD_DIR is a build for another body, whose guard must refuse these libraries).
 """
 import hashlib
 import struct
@@ -22,6 +24,7 @@ from tools.native_camera.mlv2 import ilce7rm3a_layout as L  # noqa: E402
 
 B = Path(sys.argv[1])
 LIB = Path(sys.argv[2])
+OTHERS = [Path(p) for p in sys.argv[3:]]
 GUARD = (B / 'mlv2_guard_arm').read_bytes()
 REQ = (B / 'mlv2.req').read_bytes()
 VIEW = (LIB / 'viewUnified2.so').read_bytes()
@@ -75,15 +78,15 @@ class Proc:
         return True
 
 
-def run_guard(proc, args, req=REQ):
+def run_guard(proc, args, req=REQ, guard=GUARD):
     m = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_ARM)
     m.reg_write(A.UC_ARM_REG_C1_C0_2, m.reg_read(A.UC_ARM_REG_C1_C0_2) | (0xF << 20))   # CPACR: cp10/cp11 access
     m.reg_write(A.UC_ARM_REG_FPEXC, 0x40000000)                                           # VFP on (glibc setjmp saves d8-d15)
-    eh = struct.unpack_from('<16sHHIIIIIHHHHHH', GUARD)
+    eh = struct.unpack_from('<16sHHIIIIIHHHHHH', guard)
     entry, phoff, phnum = eh[4], eh[5], eh[9]
     # Every PT_LOAD (the build_wsl.sh guard is a glibc static executable: text, then data + bss + TLS image).
     pages, top = set(), 0
-    loads = [struct.unpack_from('<8I', GUARD, phoff + 32 * i) for i in range(phnum)]
+    loads = [struct.unpack_from('<8I', guard, phoff + 32 * i) for i in range(phnum)]
     for ph in loads:
         if ph[0] == 1:
             pages.update(range(ph[2] & ~0xFFF, (ph[2] + ph[5] + 0xFFF) & ~0xFFF, 0x1000))
@@ -92,7 +95,7 @@ def run_guard(proc, args, req=REQ):
         m.mem_map(pg, 0x1000)
     for ph in loads:
         if ph[0] == 1:
-            m.mem_write(ph[2], GUARD[ph[1]:ph[1] + ph[4]])
+            m.mem_write(ph[2], guard[ph[1]:ph[1] + ph[4]])
     first = min(ph[2] for ph in loads if ph[0] == 1)
     # ARM kernel user helpers (glibc for ARMv5 EABI calls __kuser_get_tls / __kuser_cmpxchg / the barrier).
     KUSER = 0xFFFF0000
@@ -333,23 +336,45 @@ check(cave[4:8] == struct.pack('<I', (VB - REF_VIEW) & 0xffffffff) and cave[8:12
       'shim bias words relocated for the live layout')
 nrel = struct.unpack_from('<I', REQ, 36 + 12 * hdr[8] + shim_len)[0]
 check(nrel > 0, f'{nrel} shim relocations applied')
+rest = bytearray(proc.view)
+for k, v in HOOKS.items():
+    rest[v:v + len(L.HOOKS[k]['original'])] = L.HOOKS[k]['original']
+for r in RECTS:
+    rest[r:r + 8] = b'\0' * 8
+check(bytes(rest[:RX_FILESZ]) == VIEW[:RX_FILESZ], 'nothing else in viewUnified2.so changed')
 
 rc, out, _ = run_guard(proc, ['check', '/tmp_bt/mlv2/mlv2.req'])
 check('STATE hooks=v2 v1_build=-1 shim=shim' in out, 'check after install: v2/shim')
 rc, out, _ = run_guard(proc, ['install', '/tmp_bt/mlv2/mlv2.req'])
 check('ALREADY_INSTALLED' in out and 'changed=0' in out, 'second install is a no-op')
 
-other = bytearray(VIEW)
-other[HOOKS['open_item'] + 4] ^= 1                      # a different library build
-p2 = Proc(VB, TB, bytes(other))
-rc, out, _ = run_guard(p2, ['install', '/tmp_bt/mlv2/mlv2.req'])
-check(rc != 0 and 'STATE hooks=unknown' in out and 'changed=0' in out and
-      p2.read(VB + HOOKS['set_root'], 16) == before['set_root'], 'different build refused, nothing written')
+for site in ('set_root', 'refresh', 'open_item'):
+    other = bytearray(VIEW)
+    other[HOOKS[site] + 4] ^= 1                          # a different library build
+    p2 = Proc(VB, TB, bytes(other))
+    rc, out, _ = run_guard(p2, ['install', '/tmp_bt/mlv2/mlv2.req'])
+    check(rc != 0 and 'STATE hooks=unknown' in out and 'changed=0' in out and
+          all(p2.read(VB + v, 16) == bytes(other[v:v + 16]) for v in HOOKS.values()),
+          f'one changed byte at {site}: refused, nothing written')
+
+full = bytearray(VIEW)
+full[RECTS[1]:RECTS[1] + 8] = b'\x01' * 8
+p4 = Proc(VB, TB, bytes(full))
+rc, out, _ = run_guard(p4, ['install', '/tmp_bt/mlv2/mlv2.req'])
+check(rc != 0 and 'MLV2_RESULT=-14' in out and 'changed=0' in out and p4.read(VB + HOOKS['set_root'], 16) == before['set_root'],
+      'a non-zero rectangle slot 6 is refused (-14), nothing written')
 
 bad = bytearray(REQ)
 bad[36 + 12 * hdr[8] + 0x40] ^= 0xFF          # a shim byte (covered by the request fnv)
 rc, out, _ = run_guard(Proc(VB, TB), ['install', '/tmp_bt/mlv2/mlv2.req'], bytes(bad))
 check(rc == 3 and 'request invalid' in out, 'corrupted request refused')
+
+for ob in OTHERS:
+    p5 = Proc(VB, TB)
+    rc, out, _ = run_guard(p5, ['install', '/tmp_bt/mlv2/mlv2.req'], (ob / 'mlv2.req').read_bytes(), (ob / 'mlv2_guard_arm').read_bytes())
+    check(rc != 0 and 'changed=1' not in out and p5.view == Proc(VB, TB).view and p5.tc == Proc(VB, TB).tc,
+          f'guard built for {ob.name} refuses the ILCE-7RM3A libraries, nothing written '
+          f'({out.strip().splitlines()[-1] if out.strip() else rc})')
 
 print('RESULT', 'FAIL' if fails else 'PASS', len(fails))
 sys.exit(1 if fails else 0)
