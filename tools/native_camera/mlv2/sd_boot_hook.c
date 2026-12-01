@@ -39,7 +39,7 @@ static int eq_n(const char *a, const char *b, long n) {
 __attribute__((constructor)) static void launch(void) {
     char exe[64];
     long n = sc3(85 /* SYS_readlink */, (long)"/proc/self/exe", (long)exe, sizeof(exe));
-#ifdef MLV2_TARGET_ILCE6400A
+#if defined(MLV2_TARGET_ILCE6400A) || defined(MLV2_TARGET_A6100)
     int match_im = (n == (long)(sizeof(TARGET_IM) - 1) && eq_n(exe, TARGET_IM, n));
     int match_dbg = (n == (long)(sizeof(TARGET_DEBUGGER) - 1) && eq_n(exe, TARGET_DEBUGGER, n));
     if ((!match_im && !match_dbg) ||

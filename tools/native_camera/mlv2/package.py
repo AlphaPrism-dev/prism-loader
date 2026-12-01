@@ -53,7 +53,9 @@ if init != 1 or len(core) > CORE_MAX:
 core_bin = struct.pack("<5I", CORE_MAGIC, CORE_VERSION, len(core), fnv1a_32(core), init) + core
 (out / "core.bin").write_bytes(core_bin)
 
+target_id = "ilce_6100" if args.target in ("a6100", "ilce_6100") else args.target
 info = {
+    "target": target_id,
     "shim": {"addr": hex(shim_addr), "bytes": len(shim), "cap": SHIM_CAP, "fnv1a_32": hex(fnv1a_32(shim)),
              "sha256": hashlib.sha256(shim).hexdigest(), "entries": {k: hex(v) for k, v in entries.items()},
              "relocs": {"testcmd": [hex(r) for r in relocs if not r >> 30],
