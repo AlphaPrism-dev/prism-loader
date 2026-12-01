@@ -453,7 +453,7 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
     if (ml_read(fd, &th, sizeof(th)) != (int)sizeof(th) || th.magic != SMOD_TARGET_MAGIC) return 0;
     if (!th.target_count || th.target_count > SMOD_MAX_TARGETS) return 0;
     if (th.bss_idx_off != SMOD_TARGET_NO_BSS &&
-        ((th.bss_idx_off & 3u) || th.bss_idx_off + 4u > m->extra_size))
+        ((th.bss_idx_off & 3u) || m->extra_size < 4u || th.bss_idx_off > m->extra_size - 4u))
         return 0;
     uint32_t h = ml_fnv1a((const uint8_t *)&th, sizeof(th));
     int matched_idx = -1;
@@ -483,7 +483,7 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
             SmodTargetWord wp;
             if (ml_read(fd, &wp, sizeof(wp)) != (int)sizeof(wp)) return 0;
             h = ml_fnv1a_more(h, (const uint8_t *)&wp, sizeof(wp));
-            if ((wp.code_off & 3u) || wp.code_off + 4u > m->code_size) return 0;
+            if ((wp.code_off & 3u) || m->code_size < 4u || wp.code_off > m->code_size - 4u) return 0;
         }
         if (is_match) {
             matched_idx = (int)ti;
@@ -535,6 +535,10 @@ static int targets_apply_words(const Mod *m, uint8_t *dst) {
         SmodTargetEntry te;
         if (ml_read(fd, &te, sizeof(te)) != (int)sizeof(te)) { ml_close(fd); return 9; }
         h = ml_fnv1a_more(h, (const uint8_t *)&te, sizeof(te));
+        if (te.hook_count > SMOD_MAX_HOOKS || te.patch_count > SMOD_MAX_TARGET_PATCHES) {
+            ml_close(fd);
+            return 9;
+        }
         for (uint32_t hi = 0; hi < te.hook_count; hi++) {
             SmodTargetHook hk;
             if (ml_read(fd, &hk, sizeof(hk)) != (int)sizeof(hk)) { ml_close(fd); return 9; }
@@ -544,7 +548,11 @@ static int targets_apply_words(const Mod *m, uint8_t *dst) {
             SmodTargetWord wp;
             if (ml_read(fd, &wp, sizeof(wp)) != (int)sizeof(wp)) { ml_close(fd); return 9; }
             h = ml_fnv1a_more(h, (const uint8_t *)&wp, sizeof(wp));
-            if (ti == m->tgt_idx && pi < SMOD_MAX_TARGET_PATCHES) {
+            if (ti == m->tgt_idx) {
+                if ((wp.code_off & 3u) || m->code_size < 4u || wp.code_off > m->code_size - 4u) {
+                    ml_close(fd);
+                    return 9;
+                }
                 wp.lib_name[23] = 0;
                 ml_memcpy(&sel_words[sel_nwords++], &wp, sizeof(wp));
             }

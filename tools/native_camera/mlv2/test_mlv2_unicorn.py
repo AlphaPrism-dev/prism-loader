@@ -860,10 +860,10 @@ check([t for off, t in cam.texts if off == 0x5470][-1] == "Mods" and
 print("Scenario 19: SMOD v2 TGT1 multi-target detection, word patching, bss handoff, and fail-closed refusal")
 tgt_code = struct.pack("<HHI", 0x4770, 0xBF00, 0x00000000)
 
-def make_tgt_mod(corrupt_fnv=False):
+def make_tgt_mod(corrupt_fnv=False, bss_off=0, word_off=4):
     hdr = struct.pack("<III32s6I", 0x444F4D53, 2, 64, b"UniMod".ljust(32, b"\0"),
                       len(tgt_code), fnv1a_32(tgt_code), 16, 1, 0, 0)
-    t_body = bytearray(struct.pack("<IHHII", 0x31544754, 2, 0, 0, 0))
+    t_body = bytearray(struct.pack("<IHHII", 0x31544754, 2, 0, bss_off, 0))
     lib_name = b"libObj.so".ljust(24, b"\0")
     tmpl = b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf" + struct.pack("<I", 1)
     for b8, bc, h_off, w_val in ((0x644F1000, 0x000D0798, 0x200, 0x210),
@@ -871,7 +871,7 @@ def make_tgt_mod(corrupt_fnv=False):
         t_body += struct.pack("<IIBBH", b8, bc, 1, 1, 0)
         t_body += struct.pack("<24sIBBH16s16s", lib_name, h_off, 12, 8, 0,
                               ORIG12.ljust(16, b"\0"), tmpl.ljust(16, b"\0"))
-        t_body += struct.pack("<I24sI", 4, lib_name, w_val)
+        t_body += struct.pack("<I24sI", word_off, lib_name, w_val)
     fnv = fnv1a_32(bytes(t_body)) ^ (1 if corrupt_fnv else 0)
     return hdr + tgt_code + bytes(t_body) + struct.pack("<I", fnv)
 
@@ -934,5 +934,20 @@ c_fnv.m.mem_map(libobj_live, 0x1000)
 c_fnv.m.mem_map(0x064C5000, 0x2000)
 texts = c_fnv.open_menu()
 check(any("No mods found" in t for t in texts), f"corrupt TGT1 FNV rejected ({texts})")
+
+# 32-bit wraparound offsets (0xFFFFFFFC + 4 == 0) must be rejected at scan
+for label, mod_bytes in (
+    ("bss_idx_off wrap", make_tgt_mod(bss_off=0xFFFFFFFC)),
+    ("word code_off wrap", make_tgt_mod(word_off=0xFFFFFFFC)),
+):
+    c_wrap = Camera({
+        "/tmp_bt/mlv2/core.bin": core_bin,
+        "/tmp_bt/mods/UniMod.mod": mod_bytes,
+        "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+    })
+    c_wrap.m.mem_map(libobj_live, 0x1000)
+    c_wrap.m.mem_map(0x064C5000, 0x2000)
+    texts = c_wrap.open_menu()
+    check(any("No mods found" in t for t in texts), f"TGT1 {label} rejected ({texts})")
 
 print("ALL SCENARIOS PASSED")
