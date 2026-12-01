@@ -225,13 +225,18 @@ static int node_int_prop(Node *n, int32_t prop, int32_t *out) {
 /* The Mods tab artwork resources 0x020cc012/19/1a are served only by the ModsTabLook hook in the
  * alcor index lookup (libObj.so + 0x79d4b6, E0522), which the v1 loader installs. Without that hook
  * (a fresh v2 install, QEMU) those resources are empty and the tab has no icon, so the tab then
- * uses the sixth tab's icon instead. The hook is looked up at the live libObj.so base. */
+ * uses the sixth tab's icon instead. The hook is looked up at the live libObj.so base; on the
+ * ILCE-6400 2.00 public updater build 8.2.5.7 the lookup sits 0x70 later (MTL_HOOK_ADDR_FW200). */
 static int mtl_present(void) {
 #if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3)
     return 0;   /* a6100/a7c have no v1 ModsTabLook hook; always use the sixth tab's icon */
 #else
     if (!core_libobj_ok) return 0;
-    return *(volatile uint32_t *)(MTL_HOOK_ADDR + 2u + core_libobj_bias) == 0xf000f8dfu;
+    if (*(volatile uint32_t *)(MTL_HOOK_ADDR + 2u + core_libobj_bias) == 0xf000f8dfu) return 1;
+#ifdef MTL_HOOK_ADDR_FW200
+    if (*(volatile uint32_t *)(MTL_HOOK_ADDR_FW200 + 2u + core_libobj_bias) == 0xf000f8dfu) return 1;
+#endif
+    return 0;
 #endif
 }
 
