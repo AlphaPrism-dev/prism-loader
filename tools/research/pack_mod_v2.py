@@ -18,6 +18,8 @@ never relocated; the JSON report lists every relocated word for review. Embedded
 (icons, tables) also sit in "$d" regions: name them with --data-symbol so their bytes are never
 taken for addresses. A "$d" region longer than 256 bytes that would yield relocations stops the
 build unless it is named that way, because literal pools are short.
+If the layout has a <stem>.bss.json sidecar (tools/research/layout_bss_caps.py), a library's range
+ends at its own ELF bss instead of absorbing whatever anonymous mapping follows it in the capture.
 """
 from __future__ import annotations
 
@@ -71,9 +73,42 @@ def pack_submenu_table(items: list[tuple[str, int, list[str]]], bss_off: int, bs
     return bytes(body)
 
 
-def read_layout(path: Path) -> dict[str, tuple[int, int]]:
+def bss_caps_path(layout: Path) -> Path:
+    """Sidecar of a reference layout: <layout stem>.bss.json (written by tools/research/layout_bss_caps.py)."""
+    return layout.with_name(layout.stem + ".bss.json")
+
+
+def layout_sha256(layout: Path) -> str:
+    """SHA-256 of a layout's text with LF line endings, so a CRLF checkout (Windows) pins the same digest."""
+    return hashlib.sha256(layout.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def load_bss_caps(layout: Path) -> dict[str, int] | None:
+    """Library file name -> bytes of anonymous bss its ELF maps after the file-backed part, or None."""
+    sidecar = bss_caps_path(layout)
+    if not sidecar.is_file():
+        return None
+    doc = json.loads(sidecar.read_text(encoding="utf-8"))
+    if doc.get("layout_sha256") != layout_sha256(layout):
+        raise ValueError(f"{sidecar.name} was generated for a different {layout.name}; regenerate it with "
+                         "python -m tools.research.layout_bss_caps")
+    caps = {name: entry["anon_bss"] for name, entry in doc["libraries"].items()}
+    if not all(isinstance(v, int) and v >= 0 and v % 4096 == 0 for v in caps.values()):
+        raise ValueError(f"{sidecar.name}: anon_bss values must be non-negative page multiples")
+    return caps
+
+
+def read_layout(path: Path, bss_caps: dict[str, int] | None = None) -> dict[str, tuple[int, int]]:
     """Library file name -> reference range: all mappings of that file plus a directly following
-    anonymous mapping (its bss), from a /proc/PID/maps capture."""
+    anonymous mapping (its bss), from a /proc/PID/maps capture.
+
+    A maps capture cannot tell a library's own bss from an unrelated anonymous mapping that the kernel
+    placed (and merged) right after it; that neighbour changes with every load base. With bss caps
+    (by default the layout's .bss.json sidecar, see load_bss_caps) the extension stops at the bss
+    pages of the library's own ELF, so a value in a neighbour is never relocated. Libraries without a
+    cap, and layouts without a sidecar, keep the full-extension behaviour."""
+    if bss_caps is None:
+        bss_caps = load_bss_caps(path) or {}
     ranges: dict[str, list[int]] = {}
     last = None
     for line in path.read_text().splitlines():
@@ -87,7 +122,8 @@ def read_layout(path: Path) -> dict[str, tuple[int, int]]:
             r[0], r[1] = min(r[0], lo), max(r[1], hi)
             last = name
         elif len(parts) == 5 and last and ranges[last][1] == lo:
-            ranges[last][1] = hi            # bss directly after the library
+            cap = bss_caps.get(last)        # bss directly after the library, capped to the ELF's own bss
+            ranges[last][1] = hi if cap is None else min(hi, lo + cap)
             last = None
         else:
             last = None
@@ -264,6 +300,9 @@ def main():
             "sha256": hashlib.sha256(blob).hexdigest()}
     if table:
         info.update(reloc_libs=libs, reloc_words=report)
+    if a.reloc_layout:
+        caps = bss_caps_path(a.reloc_layout)
+        info["reloc_bss_caps"] = caps.name if caps.is_file() else None
     print(json.dumps(info, indent=2))
 
 
