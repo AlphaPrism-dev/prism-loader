@@ -78,13 +78,18 @@ def bss_caps_path(layout: Path) -> Path:
     return layout.with_name(layout.stem + ".bss.json")
 
 
+def layout_sha256(layout: Path) -> str:
+    """SHA-256 of a layout's text with LF line endings, so a CRLF checkout (Windows) pins the same digest."""
+    return hashlib.sha256(layout.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
 def load_bss_caps(layout: Path) -> dict[str, int] | None:
     """Library file name -> bytes of anonymous bss its ELF maps after the file-backed part, or None."""
     sidecar = bss_caps_path(layout)
     if not sidecar.is_file():
         return None
     doc = json.loads(sidecar.read_text(encoding="utf-8"))
-    if doc.get("layout_sha256") != hashlib.sha256(layout.read_bytes()).hexdigest():
+    if doc.get("layout_sha256") != layout_sha256(layout):
         raise ValueError(f"{sidecar.name} was generated for a different {layout.name}; regenerate it with "
                          "python -m tools.research.layout_bss_caps")
     caps = {name: entry["anon_bss"] for name, entry in doc["libraries"].items()}
