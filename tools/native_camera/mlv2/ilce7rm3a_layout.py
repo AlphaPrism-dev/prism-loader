@@ -3,8 +3,10 @@
 The 7RM3A viewUnified2.so carries the ILCE-7M3 4.04 PAS_MenuListTab code (ilce7m3_layout.py, E0807), not the
 ILCE-6400 one: the root pointer is at menu + 0x181ac, there is no enterSelectedItem, and the exported
 PAS_MenuListTab::openLevel2Popup(CmnViewSettingNode*) is what the ViewSettingMenu enter action calls. The
-hook sites hold the 4.04 original bytes, and inside PAS_MenuListTab (0x56cb2c..0x56f0ba) every 4.04 address
-E0807 records is 0x14020 higher than its match here. The object members are the 4.04 ones.
+hook sites hold the 4.04 original bytes, and every address the loader uses inside PAS_MenuListTab
+(0x56cb2c..0x56f0ba) is 0x14020 higher on 4.04. Not the whole class: five small helpers at 0x56e494..0x56e556
+are in another order than on 4.04, and openLevel2Popup calls PAS_MenuListPopup::setScrollMode directly where 4.04
+goes through the PLT; the loader uses none of them. The object members are the 4.04 ones.
 
 Everything here is read from the owner's dump (hashes below); tags as in E0807:
 [C] confirmed in the 7RM3A binaries (disassembly, symbol, call graph or RTTI), compared with the ILCE-6400 2.00
