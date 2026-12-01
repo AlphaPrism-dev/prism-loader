@@ -15,7 +15,7 @@ import hashlib
 import struct
 from pathlib import Path
 
-from tools.research.elf32_lite import Elf32Image
+from tools.research.elf32_lite import Elf32Image, thumb_bl_target
 
 VIEWUNIFIED2_SHA256 = 'bdf0690fbeef898bba1114c5804e88fdb437b5e31598eac32df05925504f6e1a'
 LIBOBJ_SHA256 = 'bc0deb2f0e94218752e42ce6f5a3576d7456971eb63fbde705ffbd9b3a7fdeea'
@@ -160,8 +160,7 @@ def verify(image: bytes, expect_sha256: str | None = VIEWUNIFIED2_SHA256) -> dic
     word_off = elf.va_to_offset(MENU_REFRESH_VTABLE_WORD)
     if word_off is None or image[word_off:word_off + 4] != (MENU_REFRESH | 1).to_bytes(4, 'little'):
         raise LayoutMismatch('menu refresh is not the PAS_MenuListTab vtable entry')
-    call = image[MENU_REFRESH_ROW_DRAW_CALL:MENU_REFRESH_ROW_DRAW_CALL + 4]
-    if len(call) != 4 or _thumb_bl_target(call, MENU_REFRESH_ROW_DRAW_CALL) != HOOKS['refresh']['zve10']:
+    if thumb_bl_target(image, MENU_REFRESH_ROW_DRAW_CALL, 0) != HOOKS['refresh']['zve10'] | 1:
         raise LayoutMismatch('menu refresh does not call the row draw (refresh hook)')
     out['MENU_REFRESH'] = {'offset': MENU_REFRESH}
     prefixes = [row['prefix_off'] for row in RECT_TABLES.values()]
@@ -179,20 +178,6 @@ def verify(image: bytes, expect_sha256: str | None = VIEWUNIFIED2_SHA256) -> dic
     if image.count(KEY_MENU_EVENT.to_bytes(4, 'little')) < 1:   # the view layer's key tables use it
         raise LayoutMismatch('MENU key event id not present')
     return out
-
-
-def _thumb_bl_target(insn: bytes, at: int) -> int | None:
-    """Target of a 32-bit Thumb BL at 'at' (BLX targets are word-aligned ARM code, not accepted)."""
-    h1, h2 = struct.unpack('<HH', insn)
-    if (h1 & 0xF800) != 0xF000 or (h2 & 0xD000) != 0xD000:
-        return None
-    s = (h1 >> 10) & 1
-    j1, j2 = (h2 >> 13) & 1, (h2 >> 11) & 1
-    i1, i2 = 1 - (j1 ^ s), 1 - (j2 ^ s)
-    off = (s << 24) | (i1 << 23) | (i2 << 22) | ((h1 & 0x3FF) << 12) | ((h2 & 0x7FF) << 1)
-    if s:
-        off -= 1 << 25
-    return at + 4 + off
 
 
 def verify_testcmd(image: bytes) -> dict:
