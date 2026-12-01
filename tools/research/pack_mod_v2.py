@@ -131,7 +131,6 @@ def pack_targets_table(spec: dict, syms: dict[str, int], code_len: int, bss_size
     return bytes(body)
 
 
-def read_layout(path: Path) -> dict[str, tuple[int, int]]:
 def bss_caps_path(layout: Path) -> Path:
     """Sidecar of a reference layout: <layout stem>.bss.json (written by tools/research/layout_bss_caps.py)."""
     return layout.with_name(layout.stem + ".bss.json")
