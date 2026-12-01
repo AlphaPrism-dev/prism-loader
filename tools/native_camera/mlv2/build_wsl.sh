@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build Mod Loader v2. RX100M7 uses its released Phase B core.
-# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|rx100m7] [--phase-b-archive FILE]
+# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7] [--phase-b-archive FILE]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 usage() {
-    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|rx100m7]"
+    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7]"
     echo "  rx100m7 selects DSC-RX100M7 1.00 (29110_03.2021050601) and requires --phase-b-archive FILE."
 }
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
@@ -39,6 +39,8 @@ elif [[ "$TARGET" == "ilce_6100" ]]; then
     TARGET="a6100"
 elif [[ "$TARGET" == "ilce_7c" ]]; then
     TARGET="a7c"
+elif [[ "$TARGET" == "a7m3" || "$TARGET" == "a7iii" ]]; then
+    TARGET="ilce_7m3"
 fi
 mkdir "$OUT"
 D=tools/native_camera/mlv2
@@ -65,6 +67,13 @@ elif [[ "$TARGET" == "a6100" ]]; then
     RELOC_VIEW=0x155f6000u
 elif [[ "$TARGET" == "a7c" ]]; then
     target_defs=(-DMLV2_TARGET_A7C=1)
+    SHIM_LD="$D/shim.ld"
+    sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
+    RELOC_SHIM=0x05663800u
+    RELOC_VIEW=0x155f6000u
+elif [[ "$TARGET" == "ilce_7m3" ]]; then
+    # VFPv3-D16 is the FPU the CXD90045 kernel requires (E0656); no NEON may reach the camera (E0807).
+    target_defs=(-DMLV2_TARGET_ILCE7M3=1 -mfpu=vfpv3-d16)
     SHIM_LD="$D/shim.ld"
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
@@ -96,8 +105,11 @@ fi
 arm-linux-gnueabi-ld --build-id=none -T "$D/core.ld" "$OUT/core.o" -o "$OUT/core.elf" \
     "$(arm-linux-gnueabi-gcc -mthumb -print-libgcc-file-name)"
 
+# Disassembly checks read the whole objdump output first: 'objdump | grep -q' under pipefail lets grep's
+# early exit SIGPIPE objdump, and the failed pipeline then reads as "no match".
 for f in "$OUT/shim.elf" "$OUT/core.elf"; do
-    if arm-linux-gnueabi-objdump -d "$f" | grep -qE "<(memcpy|memset|__aeabi_[a-z]*div[a-z]*)>"; then
+    dis=$(arm-linux-gnueabi-objdump -d "$f")
+    if grep -E "<(memcpy|memset|__aeabi_[a-z]*div[a-z]*)>" <<< "$dis"; then
         echo "Unexpected runtime helper in $f" >&2
         exit 1
     fi
@@ -110,7 +122,7 @@ python3 tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
 
 # The joint debugger package invokes this separate worker in the background.
 # Only the matching archive can supply executable code to it.
-if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a6100" && "$TARGET" != "a7c" ]]; then
+if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a6100" && "$TARGET" != "a7c" && "$TARGET" != "ilce_7m3" ]]; then
     if [[ "$TARGET" == "ilce_6400" || -f "mods/ilce_6400a/MenuTouchFull.mod" ]]; then
         mkdir "$OUT/companion" "$OUT/card"
         "$CC" -DMLV2_BARE_ARM -nostdlib -static -O2 -ffreestanding -fno-builtin \
@@ -156,3 +168,25 @@ python3 -m tools.research.pack_mod_v2 --elf "$OUT/test_mod.elf" --name "Submenu 
     --submenu-item "ARW Output:0:16-bit Uncomp|14-bit cRAW" \
     --submenu-item "FD Conv Gain:0:Force HCG|Stock Auto|Force LCG" \
     --out "$OUT/SubmenuTest.mod" > /dev/null
+
+# ILCE-7M3: hookless diagnostic mods (E0807) and a NEON check on everything that runs inside im.elf.
+if [[ "$TARGET" == "ilce_7m3" ]]; then
+    "$CC" "${common[@]}" "${target_defs[@]}" -fpie -fvisibility=hidden -c "$D/hello_mod.c" -o "$OUT/hello_mod.o"
+    arm-linux-gnueabi-ld --build-id=none -T "$D/mod_v2.ld" "$OUT/hello_mod.o" -o "$OUT/hello_mod.elf"
+    python3 -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello A7M3" \
+        --on hello_life --off hello_life --out "$OUT/HelloA7M3.mod" > /dev/null
+    python3 -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello Action" --action \
+        --on hello_action --off hello_action --out "$OUT/HelloAction.mod" > /dev/null
+    python3 -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello Options" \
+        --on hello_opts --off hello_opts --bss 8 --submenu-bss-off 0 --submenu-cfg hello_opts_cfg \
+        --submenu-item "Greeting:0:Hi|Hello|Hey" --submenu-item "Repeat:1:1x|2x|3x" \
+        --out "$OUT/HelloOptions.mod" > /dev/null
+    # No address column: offsets such as "d18:" would otherwise read as register d18.
+    for f in "$OUT/shim.elf" "$OUT/core.elf" "$OUT/hello_mod.elf"; do
+        dis=$(arm-linux-gnueabi-objdump -d --no-addresses --no-show-raw-insn "$f")
+        if grep -E $'\t(vld[1-4]|vst[1-4]|vdup|vmov\\.i|vorr|veor|vadd\\.i)|[[:space:],{]q[0-9]+|[[:space:],{]d(1[6-9]|2[0-9]|3[01])\\b' <<< "$dis"; then
+            echo "NEON instruction in $f" >&2
+            exit 1
+        fi
+    done
+fi

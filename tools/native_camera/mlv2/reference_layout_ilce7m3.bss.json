@@ -1,0 +1,457 @@
+{
+  "layout": "reference_layout_ilce7m3.txt",
+  "layout_sha256": "a1d8d801f1d6763dad29b55e24ec53da8a98ce7141c01f175235b117e726e9b2",
+  "method": "anonymous bss of the last PT_LOAD: page_up(p_vaddr+p_memsz) - page_up(p_vaddr+p_filesz)",
+  "libraries": {
+    "ld-2.11.2.so": {
+      "path": "/lib/ld-2.11.2.so",
+      "anon_bss": 0,
+      "elf_sha256": "c37bf426bf64d644f0d0a428ab6e4366d31b232c96985de7bb20399a7fc5fecc"
+    },
+    "libpro00.so": {
+      "path": "/usr/lib/libpro00.so",
+      "anon_bss": 0,
+      "elf_sha256": "3158a653ce16692aec7a941d5ee332035b390f2d516fc6d9576c378d752efa9f"
+    },
+    "librt-2.11.2.so": {
+      "path": "/lib/librt-2.11.2.so",
+      "anon_bss": 0,
+      "elf_sha256": "6de61053507027bbad558687429e509857c3b64546bc393374f8ca77055d44b3"
+    },
+    "libInfraKikiLogGenerator.so": {
+      "path": "/usr/lib/libInfraKikiLogGenerator.so",
+      "anon_bss": 0,
+      "elf_sha256": "c52901b249c38ab98563a183f933840eb7fed86eeff5598f1040bc34af7c7218"
+    },
+    "libpthread-2.11.2.so": {
+      "path": "/lib/libpthread-2.11.2.so",
+      "anon_bss": 8192,
+      "elf_sha256": "c70038f68c104b4b9b26fb623db08be4dce7725bb597f9706bed185b3f257f21"
+    },
+    "libdl-2.11.2.so": {
+      "path": "/lib/libdl-2.11.2.so",
+      "anon_bss": 0,
+      "elf_sha256": "95fe18dcdd946a26b3b3b80f67386ed9b46349115b53c6ef2a23a1b433f61eca"
+    },
+    "libInfraAccessLog.so": {
+      "path": "/usr/lib/libInfraAccessLog.so",
+      "anon_bss": 0,
+      "elf_sha256": "d64b7afb815f6b418fcf8e69cc081c53da9e85fe1db84ef2a9a81e00515cabd5"
+    },
+    "libOnDemandLoader.so": {
+      "path": "/usr/lib/libOnDemandLoader.so",
+      "anon_bss": 0,
+      "elf_sha256": "b3d09a7fe05d81ba668a6da68b2015145c2973df639f0773b014e8559775a46a"
+    },
+    "libutil_date.so": {
+      "path": "/usr/lib/libutil_date.so",
+      "anon_bss": 0,
+      "elf_sha256": "81835a486aaf4d23e8fca603251ee19ebee2c6334347497c772ad4645bd89972"
+    },
+    "libbackup.so": {
+      "path": "/usr/lib/libbackup.so",
+      "anon_bss": 0,
+      "elf_sha256": "b6420f8f7cacade524e1ba7c5b0d8b06691c22ed793dca084fdf1c1d9ae092f3"
+    },
+    "libcompassutil.so": {
+      "path": "/usr/lib/libcompassutil.so",
+      "anon_bss": 0,
+      "elf_sha256": "67f6dd3624b8146489d8e043045da8bf507f6275afab02b18a32833495267559"
+    },
+    "libBackupManager.so": {
+      "path": "/usr/lib/libBackupManager.so",
+      "anon_bss": 0,
+      "elf_sha256": "628d4382bcd75af5485f74890c75c17527bb815fbcc58a7028a55cb380650cce"
+    },
+    "libIMDB.so": {
+      "path": "/usr/lib/libIMDB.so",
+      "anon_bss": 0,
+      "elf_sha256": "65e59296089673e28b0c2aa1c83ca60e273bcab0f52ebb137641d2c652334180"
+    },
+    "libjemalloc_ds.so.1": {
+      "path": "/usr/lib/libjemalloc_ds.so.1",
+      "anon_bss": 0,
+      "elf_sha256": "6af9e494e188bd75a34b79d7f889727bb2cd46ec8aec2a1378110bc8fc3fff65"
+    },
+    "libosal_uipc.so": {
+      "path": "/usr/lib/libosal_uipc.so",
+      "anon_bss": 0,
+      "elf_sha256": "0f1d9ff3f737b9eb8612d8d7ca9bd3b70dcc8285efa517c7e67001e351952229"
+    },
+    "libosal_utm.so": {
+      "path": "/usr/lib/libosal_utm.so",
+      "anon_bss": 0,
+      "elf_sha256": "51ce6b12a43876a27c4864e29228f33e7ce81fd17dc65aa89fb9adf7b28990b7"
+    },
+    "libSTMcmdexecute.so": {
+      "path": "/lib/libSTMcmdexecute.so",
+      "anon_bss": 0,
+      "elf_sha256": "8d53aaece08f4fb401f20bc16d393be06c0648516a264b449f40162d971adcf2"
+    },
+    "libssl.so.3": {
+      "path": "/usr/lib/libssl.so.3",
+      "anon_bss": 0,
+      "elf_sha256": "54bed6880497fa36dedbb37ad63635ca2c292391d6a357c4a5fa0be70a0b9163"
+    },
+    "libstdc++.so.6.0.14": {
+      "path": "/usr/lib/libstdc++.so.6.0.14",
+      "anon_bss": 24576,
+      "elf_sha256": "6cc2b8a141b4865094d9e3a696b3d9e2297bc71f0216bf05df381947278818b7"
+    },
+    "libm-2.11.2.so": {
+      "path": "/lib/libm-2.11.2.so",
+      "anon_bss": 0,
+      "elf_sha256": "eac8b67cf07393aec07fc2b994bed27f3f91d702c16f1f6eaeaca6b5c0570e1a"
+    },
+    "libgcc_s.so.1": {
+      "path": "/lib/libgcc_s.so.1",
+      "anon_bss": 0,
+      "elf_sha256": "8ab22d639f46c7ed5b3639311011af2883e74d42233a9fdba09d24ac26d77a58"
+    },
+    "libc-2.11.2.so": {
+      "path": "/lib/libc-2.11.2.so",
+      "anon_bss": 12288,
+      "elf_sha256": "bc93700df79ac8f67356e4dbf5ab5c4c656865455e18ef2860acc178f5186bc2"
+    },
+    "libcrypto.so.3": {
+      "path": "/usr/lib/libcrypto.so.3",
+      "anon_bss": 8192,
+      "elf_sha256": "05494ded7a28f423127b2fdbe1920a10613306cb8838aee27c9ef67da6d918a3"
+    },
+    "libz.so.1.2.11": {
+      "path": "/usr/lib/libz.so.1.2.11",
+      "anon_bss": 0,
+      "elf_sha256": "07d08898cb66933d079c8596e6e97f84f095be5fb873c527f2b93d98fde398a7"
+    },
+    "libMWF.so": {
+      "path": "/usr/lib/libMWF.so",
+      "anon_bss": 16384,
+      "elf_sha256": "a232c2221a47b68152765b3accdd61ba98ddbe12ff873d2d8f769a5eff5ecc51"
+    },
+    "libmprctrl.so": {
+      "path": "/usr/lib/libmprctrl.so",
+      "anon_bss": 0,
+      "elf_sha256": "052d00be47ccdf986815176e2ff9e3442abb2e1d958ae32ca960b307bc5a288c"
+    },
+    "libNetContUtil.so": {
+      "path": "/usr/lib/libNetContUtil.so",
+      "anon_bss": 0,
+      "elf_sha256": "a7852000d10b5cc2563508994dbdb8c938305897a4ca96f734b22e134c5e9d46"
+    },
+    "libInfraUsbCmn.so": {
+      "path": "/usr/lib/libInfraUsbCmn.so",
+      "anon_bss": 0,
+      "elf_sha256": "d148e0cc583ecd10eca140cb03dded1842f9b5b39f10c4212d03f37802c60b86"
+    },
+    "libNetRemote.so": {
+      "path": "/usr/lib/libNetRemote.so",
+      "anon_bss": 0,
+      "elf_sha256": "7326fef9f02f789da380e9143a2d2c0745b5e8e51831fa19d5e69109c8d57e81"
+    },
+    "libInfraFsys.so": {
+      "path": "/usr/lib/libInfraFsys.so",
+      "anon_bss": 282624,
+      "elf_sha256": "1c029fe43479c2bd80422dcd5f15153a7bb5de820f9a94bdb92c09e119f1582f"
+    },
+    "libUsbControl.so": {
+      "path": "/usr/lib/libUsbControl.so",
+      "anon_bss": 0,
+      "elf_sha256": "2ee22abafe5b722ccb60821dac84dc4e700388a2842f9e4b1f9022674ba54428"
+    },
+    "libInfraMediaMount.so": {
+      "path": "/usr/lib/libInfraMediaMount.so",
+      "anon_bss": 0,
+      "elf_sha256": "0f1020a4d0cd25e19c21e7e07c8729466cf6afc1928b7d29d7a265fb571af13d"
+    },
+    "libsencore.so": {
+      "path": "/usr/lib/libsencore.so",
+      "anon_bss": 0,
+      "elf_sha256": "905ffd3f4ed923ab00e8571faafe84271c9783059d0f50672c81275648236092"
+    },
+    "libosal_ulogio.so": {
+      "path": "/usr/lib/libosal_ulogio.so",
+      "anon_bss": 0,
+      "elf_sha256": "247bc55a7995aacee8ecfdaf64e12a8e6d2346b59ac94da066e4a514a3b51243"
+    },
+    "libBizFw.so": {
+      "path": "/usr/lib/libBizFw.so",
+      "anon_bss": 0,
+      "elf_sha256": "5ae5eaf81286d99214e14d640bd276277fd22a1d137aec502f508022b3409910"
+    },
+    "libBizFw2.so": {
+      "path": "/usr/lib/libBizFw2.so",
+      "anon_bss": 0,
+      "elf_sha256": "acf947665d7202a41b622ce470750a54ebf7330db07e299904cde35b2bff462e"
+    },
+    "libNetCommon.so": {
+      "path": "/usr/lib/libNetCommon.so",
+      "anon_bss": 0,
+      "elf_sha256": "61787c12b01a1b326edafe7494003033ebd15980ae554ea768c8cd9b103c5352"
+    },
+    "libGOConnectionManager.so": {
+      "path": "/usr/lib/libGOConnectionManager.so",
+      "anon_bss": 0,
+      "elf_sha256": "42d2fa7688d97987dca3556209377a44d38ac8accb346115895872d6aa1f8579"
+    },
+    "CameraOnDemandSaver.so": {
+      "path": "/usr/lib/CameraOnDemandSaver.so",
+      "anon_bss": 0,
+      "elf_sha256": "fe8ce820950ba138a493a7142394fb708b76780ca87470caeed28c4054a37575"
+    },
+    "libtestcmd.so": {
+      "path": "/usr/lib/libtestcmd.so",
+      "anon_bss": 0,
+      "elf_sha256": "2f90a95259cc5320efe064fb2bd4e0bdd6ddfd185a023d57f7a37373c9db47d2"
+    },
+    "libjsoncpp.so.23": {
+      "path": "/usr/lib/libjsoncpp.so.23",
+      "anon_bss": 0,
+      "elf_sha256": "497a65813ad4f2292f97388ea4073b5d801b82c25180fadd3aea84253d5f82a4"
+    },
+    "libInfraMediaCommon.so": {
+      "path": "/usr/lib/libInfraMediaCommon.so",
+      "anon_bss": 4096,
+      "elf_sha256": "84fed53590c9b0c755f515b897e9c76c0f2ea03c1d3d9f9ab8e7b5126b9f79ea"
+    },
+    "libexpat.so.1.6.11": {
+      "path": "/usr/lib/libexpat.so.1.6.11",
+      "anon_bss": 0,
+      "elf_sha256": "6be89c30bd2cd7c01e0e3b7056984c6aa0cb1e7b2e551f9e355f287da2526d4d"
+    },
+    "libAK8975.so": {
+      "path": "/usr/lib/libAK8975.so",
+      "anon_bss": 0,
+      "elf_sha256": "286e684899ecb2806373129c1bf78a7b9f0cd5c8738f4f36e2c63a6fb3abc05c"
+    },
+    "libSysDef.so": {
+      "path": "/usr/lib/libSysDef.so",
+      "anon_bss": 0,
+      "elf_sha256": "c7b77250d68e2faab407cbd65a862243b827392cec0680291db6df673be49c36"
+    },
+    "libInfraMediaDetect.so": {
+      "path": "/usr/lib/libInfraMediaDetect.so",
+      "anon_bss": 0,
+      "elf_sha256": "ae7a907e81bdfad5f4f3e0248bf311b0abf42a8db207426db87e46dea5140efe"
+    },
+    "libclema.so": {
+      "path": "/usr/lib/libclema.so",
+      "anon_bss": 0,
+      "elf_sha256": "aa82e72025c57e5b4c91dd42ec53195c0d4742839fd997ffe872165950fb88f9"
+    },
+    "dataflowInfraFramework.so": {
+      "path": "/usr/lib/dataflowInfraFramework.so",
+      "anon_bss": 0,
+      "elf_sha256": "ad77c2ffd1497d919b401c0d8582eb5fad4c0cf807e109e1ec3fa87adc389780"
+    },
+    "libInfraSKD.so": {
+      "path": "/usr/lib/libInfraSKD.so",
+      "anon_bss": 0,
+      "elf_sha256": "9dc7aa7777bf6e9158611ef64b3096d8200c6ac7b770df5b630ee782d2721285"
+    },
+    "libResourceBluetooth.so": {
+      "path": "/usr/lib/libResourceBluetooth.so",
+      "anon_bss": 0,
+      "elf_sha256": "1433c56a4d7a547acf936ef98e464298a30598d46e57d33065a4c7261e11a980"
+    },
+    "libBTUtils.so": {
+      "path": "/usr/lib/libBTUtils.so",
+      "anon_bss": 0,
+      "elf_sha256": "0b7c7706f517a8cdeaa61282a386693dde65949d9b7e0f27da6dec84f3b0ee39"
+    },
+    "libObj.so": {
+      "path": "/usr/lib/libObj.so",
+      "anon_bss": 258048,
+      "elf_sha256": "1117453a969c9dedeb9bf6b006514fd9c2644a79085590a797189df109d64d23"
+    },
+    "libmpr.so": {
+      "path": "/usr/lib/libmpr.so",
+      "anon_bss": 835584,
+      "elf_sha256": "16b0260a33748838ba05fdb79e11392e7562052f79ed072123b1bf991bab966d"
+    },
+    "libJiritsu.so": {
+      "path": "/usr/lib/libJiritsu.so",
+      "anon_bss": 0,
+      "elf_sha256": "f4ba0aaf0b45455cd004effdbbfffdfcaba825e7d14a4ae9a935c523573d202a"
+    },
+    "libUsbBusPower.so": {
+      "path": "/usr/lib/libUsbBusPower.so",
+      "anon_bss": 0,
+      "elf_sha256": "fe45b9be8b445ee61353066e790ce7a874bdc92b282ef994a0a006cd23c39a41"
+    },
+    "libBusPower.so": {
+      "path": "/usr/lib/libBusPower.so",
+      "anon_bss": 0,
+      "elf_sha256": "bce9b79f22ffeefed267887bc9eb4d02328efd3b0c65419d093931b724d6e0c7"
+    },
+    "libmintx.so": {
+      "path": "/usr/lib/libmintx.so",
+      "anon_bss": 0,
+      "elf_sha256": "6fd3f14690b60e05dbad5ab9162ef65eeca5d29afd6641c5cf67d10bb2a0894e"
+    },
+    "libmprdummy.so": {
+      "path": "/usr/lib/libmprdummy.so",
+      "anon_bss": 0,
+      "elf_sha256": "cae9e515fe9e8256a37496035d5ebbab508cf9c99acd84ebbe6804c749327bd3"
+    },
+    "libRsrcHotshoe.so": {
+      "path": "/usr/lib/libRsrcHotshoe.so",
+      "anon_bss": 0,
+      "elf_sha256": "894dea04ffa9a06f5c57c805d69277663ff097effe4963d2cc87cb10321acfa6"
+    },
+    "libInfraAirplaneMode.so": {
+      "path": "/usr/lib/libInfraAirplaneMode.so",
+      "anon_bss": 0,
+      "elf_sha256": "6f2a243ccb1a65c16bb1999b2967d7cc084e5e5348a4f2973fbe7a5afa3ed77e"
+    },
+    "libSKDWrapperManager.so": {
+      "path": "/usr/lib/libSKDWrapperManager.so",
+      "anon_bss": 0,
+      "elf_sha256": "4cf64c21335651ee8548e35e92cd4b93d79c3fc736993ab7ef2ca986781573f8"
+    },
+    "libBTAdjust.so": {
+      "path": "/usr/lib/libBTAdjust.so",
+      "anon_bss": 0,
+      "elf_sha256": "2b53452d6d9d60f66ff1ee949e943cb0bb8441d379345c67d583e0cef2c50d1b"
+    },
+    "libInfraHdmi.so": {
+      "path": "/usr/lib/libInfraHdmi.so",
+      "anon_bss": 0,
+      "elf_sha256": "8ccf33f504b587da37427ff6f62a3d776fab96627dfa500e7750ca6879bad7c8"
+    },
+    "libInfraNetInitializer.so": {
+      "path": "/usr/lib/libInfraNetInitializer.so",
+      "anon_bss": 0,
+      "elf_sha256": "ebb4c1014db4b700d4d42388ca3b18fa5d3f1576446b689c5688a112c23436da"
+    },
+    "libInfraNfc.so": {
+      "path": "/usr/lib/libInfraNfc.so",
+      "anon_bss": 0,
+      "elf_sha256": "1ff1e84eb4dfb2feffcc113c0729dfa8b348b92212664a7401215de83555c82a"
+    },
+    "libInfraBluetooth.so": {
+      "path": "/usr/lib/libInfraBluetooth.so",
+      "anon_bss": 0,
+      "elf_sha256": "92fd1f6bb2b1904139f65345649ad4a7d17fcadc30ed37fa54f1aa49207e28a4"
+    },
+    "libupdaterufp.so": {
+      "path": "/usr/lib/libupdaterufp.so",
+      "anon_bss": 65536,
+      "elf_sha256": "e4936a6f79f64e967eb4aea2ce5f34101f889120f0a61d516e5cee4845d9b323"
+    },
+    "libupdatertalk.so": {
+      "path": "/usr/lib/libupdatertalk.so",
+      "anon_bss": 0,
+      "elf_sha256": "0daa4aa52f79d11062da5069fa19555b7f448397f4e60c839b510c2aad2f765e"
+    },
+    "libWlanResource.so": {
+      "path": "/usr/lib/libWlanResource.so",
+      "anon_bss": 0,
+      "elf_sha256": "413f66f24980dba746642389ee04de0e146018ff01683fc85d5fe0a06be6d636"
+    },
+    "libInfraBluetoothCore.so": {
+      "path": "/usr/lib/libInfraBluetoothCore.so",
+      "anon_bss": 352256,
+      "elf_sha256": "67923f57b10a5be61874beeec10dd8fe0fb534c724cfd76ff994831ef6eecf3f"
+    },
+    "libWlanAdjust.so": {
+      "path": "/usr/lib/libWlanAdjust.so",
+      "anon_bss": 0,
+      "elf_sha256": "b0e84625245ae27a3be1c3f73b1744c476e9fbd17c01b055447bbe5056393009"
+    },
+    "libWlanControlCommon.so": {
+      "path": "/usr/lib/libWlanControlCommon.so",
+      "anon_bss": 0,
+      "elf_sha256": "8fe6c5b585fa60f9c5202685b64e4020881eb5b621f5cdd9c0c7976ad29c3370"
+    },
+    "libExternalCommand.so": {
+      "path": "/usr/lib/libExternalCommand.so",
+      "anon_bss": 0,
+      "elf_sha256": "a943ba4f96546e066912e1502582fbfff92078429c130cf3216126b5daee6187"
+    },
+    "libInfraAccessLogWrapper.so": {
+      "path": "/usr/lib/libInfraAccessLogWrapper.so",
+      "anon_bss": 0,
+      "elf_sha256": "bd8a752e812bdd8506455224d62c9b560f873b04ebaad846737872f03b0339a0"
+    },
+    "libInfraNetDeviceInfo.so": {
+      "path": "/usr/lib/libInfraNetDeviceInfo.so",
+      "anon_bss": 0,
+      "elf_sha256": "d828a5024fd99444df477f22424dac8a262cfd99c627751bc1cf9cbfb5c94a18"
+    },
+    "libgps_rsrc.so": {
+      "path": "/usr/lib/libgps_rsrc.so",
+      "anon_bss": 0,
+      "elf_sha256": "7499ebfdb23fafa8c1763024cc0a841886bd7f84126d94f93f6fdee3732ad655"
+    },
+    "libInfraCacheMgr.so": {
+      "path": "/usr/lib/libInfraCacheMgr.so",
+      "anon_bss": 0,
+      "elf_sha256": "1e4f7d80c3ddc4804aa7bd7f7f37807e2989ed515c92279db27d540543382d76"
+    },
+    "libInfraHttpClient.so": {
+      "path": "/usr/lib/libInfraHttpClient.so",
+      "anon_bss": 0,
+      "elf_sha256": "263b65693d3a199ba96b55ccc7df023fc982d8b05d0cdb62a1f7a5c7c566166c"
+    },
+    "libInfraHttpClientUtil.so": {
+      "path": "/usr/lib/libInfraHttpClientUtil.so",
+      "anon_bss": 0,
+      "elf_sha256": "e687c222b63dddb59f69aa96e765daafcc1464aef3093c502c8a9176bcafdfb0"
+    },
+    "libanl-2.11.2.so": {
+      "path": "/lib/libanl-2.11.2.so",
+      "anon_bss": 0,
+      "elf_sha256": "6ff94dab68d1bfe20eb35bb79d885b5e7124350504c3c81048ba84b10748e794"
+    },
+    "libdig_level.so": {
+      "path": "/usr/lib/libdig_level.so",
+      "anon_bss": 0,
+      "elf_sha256": "06f061c42cc3d74872698aa929b8942c9ee31f7d69a2b34c27bd74f95cf0514c"
+    },
+    "ModelCautionConfig.so": {
+      "path": "/usr/lib/ModelCautionConfig.so",
+      "anon_bss": 0,
+      "elf_sha256": "f8a41b52ada95a5664d7d8bd0c0009a82ab84718b7af43304a93133bc01a995c"
+    },
+    "libNetService.so": {
+      "path": "/usr/lib/libNetService.so",
+      "anon_bss": 20480,
+      "elf_sha256": "0d2def027f1990de4b30780eb4ab12b13012ef039f6e4899c547742ee1ce9970"
+    },
+    "libssh2.so.1.0.1": {
+      "path": "/usr/lib/libssh2.so.1.0.1",
+      "anon_bss": 0,
+      "elf_sha256": "5d41a01a63dfdfd437d0638f32d2dad9e0af32f4ee9b9ef3340249fd06828410"
+    },
+    "libcurl.so.4.8.0": {
+      "path": "/usr/lib/libcurl.so.4.8.0",
+      "anon_bss": 0,
+      "elf_sha256": "29d175a62735f3142f3ac9a3d1e957848942ceae7e61ed25c1ef0ecb713a4de7"
+    },
+    "libInfraNetConnectionManager.so": {
+      "path": "/usr/lib/libInfraNetConnectionManager.so",
+      "anon_bss": 0,
+      "elf_sha256": "ada744ca45e19044c482d21babd15395ff950d0b694a0b7288cc8eede458d08a"
+    },
+    "CautionRsrcConfig.so": {
+      "path": "/usr/lib/CautionRsrcConfig.so",
+      "anon_bss": 0,
+      "elf_sha256": "9cef1744fc7df28e1cdf68be874ab4f490f737aa93fea0e74b2dc76c5e080e66"
+    },
+    "libInfraBluetoothLowEnergy.so": {
+      "path": "/usr/lib/libInfraBluetoothLowEnergy.so",
+      "anon_bss": 278528,
+      "elf_sha256": "b1ff1239b3f30bcb3fec6b0ef5ec70be15cdd6af9f1999b87ebd3dcf384c884f"
+    },
+    "viewUnified2.so": {
+      "path": "/usr/lib/viewUnified2.so",
+      "anon_bss": 180224,
+      "elf_sha256": "f561a1e5fa0d10d55727dd4a10ced97c9613b698a40b489ff9317634485e5129"
+    },
+    "CautionConfig.so": {
+      "path": "/usr/lib/CautionConfig.so",
+      "anon_bss": 733184,
+      "elf_sha256": "0b9f2b855c032fc36cc83386a1fe706a8b59042e52702035a7d1a293b4e9f8a0"
+    }
+  }
+}

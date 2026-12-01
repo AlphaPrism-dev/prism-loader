@@ -28,10 +28,31 @@
 #elif defined(MLV2_TARGET_A7C)
 #define MLV2_REF_VIEW_BASE    0x155e6000u
 #define MLV2_REF_TESTCMD_BASE 0x05660000u
-#define MLV2_SET_TEXT_OFF     0x181c44u
-#define MLV2_SET_MODE_OFF     0x188b3cu
+#define MLV2_SET_TEXT_OFF     0x181c84u   /* GEN_Label::setTextDirect@plt (Thumb veneer) */
+#define MLV2_SET_MODE_OFF     0x188b7cu   /* ux::wgtsys::Widget::setMode@plt (Thumb veneer) */
 #define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xd9e550u)
 #define MLV2_REF_SHIM_ADDR    0x05662800u
+#elif defined(MLV2_TARGET_ILCE7M3)
+/* ILCE-7M3 4.04 (viewUnified2.so f561a1e5..., E0807, ilce7m3_layout.py). Reference bases are the
+ * ILCE-6400 ones; the guard and the core take the live bases from /proc/<pid>/maps. */
+#define MLV2_REF_VIEW_BASE    0x155e6000u
+#define MLV2_REF_TESTCMD_BASE 0x05660000u
+#define MLV2_SET_TEXT_OFF     0x158b48u
+#define MLV2_SET_MODE_OFF     0x15eff8u
+#define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xa8df9cu)   /* end of .bss (0xa61c10 + 0x2c38c) */
+#define MLV2_REF_SHIM_ADDR    0x05662800u
+/* PAS_MenuListTab refresh(menu): binding 0x582660 + tab bar, page dots, rows (vtable slot at 0x8cd644). */
+#define MLV2_MENU_REFRESH_OFF 0x58308cu
+/* PAS_MenuListTab fields: the 4.04 object puts the same members at other offsets. */
+#define MLV2_MENU_TAB         0x1d4u    /* current tab, 1-based (ILCE-6400: 0x1f0) */
+#define MLV2_MENU_PAGE        0x1d8u    /* current page, 1-based (0x1f4) */
+#define MLV2_MENU_ROW         0x1dcu    /* highlighted row, 0-based (0x1f8) */
+#define MLV2_MENU_TITLE       0x542cu   /* tab title GEN_Label (0x5470) */
+#define MLV2_MENU_ROWS        0x9298u   /* 6 PAS_BtnPopup rows (0x9350) */
+#define MLV2_MENU_ROW_STRIDE  0x10a8u   /* (0x1118) */
+#define MLV2_ROW_LABEL        0x7a8u    /* item name GEN_Label (0x7c8) */
+#define MLV2_ROW_VALUE        0xb18u    /* value GEN_Label (0xb60) */
+#define MLV2_MENU_TABBAR_ICON 0x960u    /* GEN_Icon before tab box 0 (0x97c) */
 #else
 #define MLV2_REF_VIEW_BASE    0x155e6000u
 #define MLV2_REF_TESTCMD_BASE 0x05660000u
@@ -44,9 +65,25 @@
 #ifndef MLV2_VIEW_BASE
 #define MLV2_VIEW_BASE        MLV2_REF_VIEW_BASE
 #endif
+/* PAS_MenuListTab fields (E0517/E0518 ILCE-6400 layout unless the target overrides them). */
+#ifndef MLV2_MENU_TAB
+#define MLV2_MENU_TAB         0x1f0u
+#define MLV2_MENU_PAGE        0x1f4u
+#define MLV2_MENU_ROW         0x1f8u
+#define MLV2_MENU_TITLE       0x5470u
+#define MLV2_MENU_ROWS        0x9350u
+#define MLV2_MENU_ROW_STRIDE  0x1118u
+#define MLV2_ROW_LABEL        0x7c8u
+#define MLV2_ROW_VALUE        0xb60u
+#define MLV2_MENU_TABBAR_ICON 0x97cu
+#endif
+/* Targets without a callable menu refresh redraw the Mods rows themselves. */
+#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C)
+#define MLV2_NO_MENU_REFRESH  1
+#endif
 #define MLV2_SET_TEXT         (MLV2_VIEW_BASE + MLV2_SET_TEXT_OFF + 1u)
 #define MLV2_SET_MODE         (MLV2_VIEW_BASE + MLV2_SET_MODE_OFF + 1u)
-#if !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C)
+#ifndef MLV2_NO_MENU_REFRESH
 #define MLV2_MENU_REFRESH     (MLV2_VIEW_BASE + MLV2_MENU_REFRESH_OFF + 1u)
 #endif
 #define MLV2_V1_MAGIC         0x444f4d53u   /* "SMOD" */

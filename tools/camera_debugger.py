@@ -348,8 +348,22 @@ def connect(transport='auto', host=None, port=4640, socket_path=None):
         yield debugger
 
 
+_PINNED_PMCA = None
+
+
+def pin_pmca(path):
+    """Make ``path`` the one PMCA checkout: first on sys.path, and the only one used later."""
+    global _PINNED_PMCA
+    _PINNED_PMCA = Path(path)
+    if str(_PINNED_PMCA) in sys.path:
+        sys.path.remove(str(_PINNED_PMCA))
+    sys.path.insert(0, str(_PINNED_PMCA))
+
+
 def _ensure_pmca_path():
-    """Ensure ``pmca`` is importable from bundled, repo, or cached checkouts."""
+    """Ensure ``pmca`` is importable from a pinned, bundled, repo, or cached checkout."""
+    if _PINNED_PMCA is not None:
+        return _PINNED_PMCA
     candidates = []
     meipass = getattr(sys, '_MEIPASS', None)
     if meipass:
