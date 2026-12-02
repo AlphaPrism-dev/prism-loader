@@ -53,6 +53,26 @@
 #define MLV2_ROW_LABEL        0x7a8u    /* item name GEN_Label (0x7c8) */
 #define MLV2_ROW_VALUE        0xb18u    /* value GEN_Label (0xb60) */
 #define MLV2_MENU_TABBAR_ICON 0x960u    /* GEN_Icon before tab box 0 (0x97c) */
+#elif defined(MLV2_TARGET_ILCE7RM3A)
+/* ILCE-7RM3A 8.2.6.0, 37161_01.2021032401 (viewUnified2.so e2ebab96..., E2768, ilce7rm3a_layout.py): the
+ * ILCE-7M3 4.04 PAS_MenuListTab code and members at other offsets. ILCE-6400 reference bases. */
+#define MLV2_REF_VIEW_BASE    0x155e6000u
+#define MLV2_REF_TESTCMD_BASE 0x05660000u
+#define MLV2_SET_TEXT_OFF     0x153f44u   /* GEN_Label::setTextDirect@plt (Thumb veneer) */
+#define MLV2_SET_MODE_OFF     0x15a2b8u   /* ux::wgtsys::Widget::setMode@plt (Thumb veneer) */
+#define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xab7a2cu)   /* end of .bss (0xa48c58 + 0x6edd4) */
+#define MLV2_REF_SHIM_ADDR    0x05662800u
+/* PAS_MenuListTab refresh(menu): vtable slot 107 (word at 0x8bccc4), the slot of 0x5ac110 on the ILCE-6400. */
+#define MLV2_MENU_REFRESH_OFF 0x56f06cu
+#define MLV2_MENU_TAB         0x1d4u
+#define MLV2_MENU_PAGE        0x1d8u
+#define MLV2_MENU_ROW         0x1dcu
+#define MLV2_MENU_TITLE       0x542cu
+#define MLV2_MENU_ROWS        0x9298u
+#define MLV2_MENU_ROW_STRIDE  0x10a8u
+#define MLV2_ROW_LABEL        0x7a8u
+#define MLV2_ROW_VALUE        0xb18u
+#define MLV2_MENU_TABBAR_ICON 0x960u
 #else
 #define MLV2_REF_VIEW_BASE    0x155e6000u
 #define MLV2_REF_TESTCMD_BASE 0x05660000u
