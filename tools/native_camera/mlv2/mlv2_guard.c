@@ -87,6 +87,15 @@
 #define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0x77c77cu)
 #define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0x77c6fcu)
 #define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0x77c77cu)
+#elif defined(MLV2_TARGET_ZVE10)
+/* ZV-E10 2.02 viewUnified2.so bdf0690f... (E2770, zve10_layout.py). */
+#define HOOK_SET_ROOT         (REF_VIEW_BASE + 0x861ee8u)
+#define HOOK_REFRESH          (REF_VIEW_BASE + 0x862320u)
+#define HOOK_OPEN_ITEM        (REF_VIEW_BASE + 0x86292cu)
+#define RECT_TBL1_SLOT6       (REF_VIEW_BASE + 0xa8b278u)
+#define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0xa8b2f8u)
+#define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0xa8b278u)
+#define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0xa8b2f8u)
 #else
 #define HOOK_SET_ROOT         0x15b91654u
 #define HOOK_REFRESH          0x15b91a80u
@@ -116,8 +125,14 @@ static const unsigned char orig_open_item[12] = {
 #else
 static const unsigned char orig_set_root[16] = {
     0x04, 0x46, 0x00, 0xaf, 0x51, 0xb1, 0x00, 0xf5, 0xc2, 0x33, 0x03, 0xf5, 0x2b, 0x73, 0x19, 0x60};
+#ifdef MLV2_TARGET_ZVE10
+/* ZV-E10 2.02 (E2770): the row draw keeps the menu in r5 and has a 0x74/0x18 frame. */
+static const unsigned char orig_refresh[16] = {
+    0x2d, 0xe9, 0xf0, 0x4f, 0x9d, 0xb0, 0x06, 0xaf, 0x05, 0x46, 0x07, 0xf1, 0x24, 0x00, 0x4f, 0xf0};
+#else
 static const unsigned char orig_refresh[16] = {
     0x2d, 0xe9, 0xf0, 0x4f, 0x9b, 0xb0, 0x06, 0xaf, 0x04, 0x46, 0x07, 0xf1, 0x20, 0x00, 0x4f, 0xf0};
+#endif
 static const unsigned char orig_open_item[12] = {
     0x00, 0xf5, 0xc2, 0x33, 0x03, 0xf5, 0x2c, 0x73, 0x2d, 0xe9, 0xf0, 0x43};
 #define SET_ROOT_PAD 0u

@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build Mod Loader v2. RX100M7 uses its released Phase B core.
-# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|ilce_7rm3a|rx100m7] [--phase-b-archive FILE]
+# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|ilce_7rm3a|zv_e10|rx100m7] [--phase-b-archive FILE]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 usage() {
-    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|ilce_7rm3a|rx100m7]"
+    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|ilce_7rm3a|zv_e10|rx100m7]"
     echo "  rx100m7 selects DSC-RX100M7 1.00 (29110_03.2021050601) and requires --phase-b-archive FILE."
 }
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
@@ -41,6 +41,8 @@ elif [[ "$TARGET" == "ilce_7c" ]]; then
     TARGET="a7c"
 elif [[ "$TARGET" == "a7m3" || "$TARGET" == "a7iii" ]]; then
     TARGET="ilce_7m3"
+elif [[ "$TARGET" == "zve10" || "$TARGET" == "zv-e10" ]]; then
+    TARGET="zv_e10"
 fi
 mkdir "$OUT"
 D=tools/native_camera/mlv2
@@ -81,6 +83,13 @@ elif [[ "$TARGET" == "ilce_7m3" ]]; then
 elif [[ "$TARGET" == "ilce_7rm3a" ]]; then
     # ILCE-7RM3A 8.2.6.0 (E2768): the ILCE-7M3 menu code; same FPU rule, VFP allowed, no NEON.
     target_defs=(-DMLV2_TARGET_ILCE7RM3A=1 -mfpu=vfpv3-d16)
+    SHIM_LD="$D/shim.ld"
+    sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
+    RELOC_SHIM=0x05663800u
+    RELOC_VIEW=0x155f6000u
+elif [[ "$TARGET" == "zv_e10" ]]; then
+    # ZV-E10 2.02 (E2770): ILCE-6400 reference bases, guard and core relocate for the live layout.
+    target_defs=(-DMLV2_TARGET_ZVE10=1)
     SHIM_LD="$D/shim.ld"
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
@@ -129,7 +138,7 @@ python3 tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
 
 # The joint debugger package invokes this separate worker in the background.
 # Only the matching archive can supply executable code to it.
-if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "ilce_7m3" && "$TARGET" != "ilce_7rm3a" && ( "$TARGET" != "a6100" || -f "mods/ilce_6100/PhotonBin6MP.mod" ) ]]; then
+if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "ilce_7m3" && "$TARGET" != "ilce_7rm3a" && "$TARGET" != "zv_e10" && ( "$TARGET" != "a6100" || -f "mods/ilce_6100/PhotonBin6MP.mod" ) ]]; then
     if [[ "$TARGET" == "ilce_6400" || "$TARGET" == "a6100" || -f "mods/ilce_6400a/MenuTouchFull.mod" ]]; then
         mkdir "$OUT/companion" "$OUT/card"
         "$CC" -DMLV2_BARE_ARM -nostdlib -static -O2 -ffreestanding -fno-builtin \
