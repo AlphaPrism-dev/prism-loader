@@ -44,6 +44,9 @@ elif [[ "$TARGET" == "a7m3" || "$TARGET" == "a7iii" ]]; then
 fi
 mkdir "$OUT"
 D=tools/native_camera/mlv2
+# WSL path only: this gcc/glibc line does not produce the shipped artifact. The guard in
+# artifacts/tests/mlv2-fw200-build-1/ is the zig/musl build (resolved by artifact evidence: its six-argument
+# __libc_start_main), see docs/evidence/notes/ilce6400-fw200-8257-macos-patch-notes.md.
 CC=arm-linux-gnueabi-gcc
 common=(-mthumb -mcpu=cortex-a5 -mfloat-abi=softfp -Os -ffreestanding -fno-builtin -nostdlib
         -nostartfiles -fno-stack-protector -fomit-frame-pointer -Wall -Wextra -Werror
