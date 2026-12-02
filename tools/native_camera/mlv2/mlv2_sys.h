@@ -71,12 +71,17 @@ static inline int ml_affinity(int nr, uint32_t *mask) { /* 241 set, 242 get; cal
 /* cacheflush maintains only the calling CPU on this kernel (4x Cortex-A5, 3.0.27); flush on each. */
 static inline void ml_flush_all(uint32_t beg, uint32_t end) {
     uint32_t old = 0, mask;
+    int flushed = 0;
     ml_affinity(242, &old);
     for (uint32_t cpu = 0; cpu < 4u; cpu++) {
         mask = 1u << cpu;
-        if (ml_affinity(241, &mask) == 0) ml_cacheflush(beg, end);
+        if (ml_affinity(241, &mask) == 0) {
+            ml_cacheflush(beg, end);
+            flushed = 1;
+        }
     }
     if (old) ml_affinity(241, &old);
+    if (!flushed) ml_cacheflush(beg, end);
 }
 
 static inline int ml_make_rwx(uint32_t addr, uint32_t len) {

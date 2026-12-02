@@ -45,11 +45,11 @@
 .thumb_func
 ml_hook_set_root:
     cbz r1, 2f
-    push {r0, r1, lr}
+    push {r0, r1, r2, lr}
     bl ml_before_set_root
     mov r3, r0
     pop {r0, r1, r2}
-    mov lr, r2
+    ldr lr, [sp], #4
     cmp r3, #0
     it ne
     movne r1, r3

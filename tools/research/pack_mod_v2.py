@@ -90,16 +90,21 @@ def pack_targets_table(spec: dict, syms: dict[str, int], code_len: int, bss_size
     targets = spec.get("targets") or []
     if not 1 <= len(targets) <= MAX_TARGETS:
         raise ValueError(f"targets must have 1..{MAX_TARGETS} entries, got {len(targets)}")
-    bss_idx_off = spec.get("bss_idx_off", TARGET_NO_BSS)
+    raw_bss_off = spec.get("bss_idx_off", TARGET_NO_BSS)
+    bss_idx_off = int(raw_bss_off, 0) if isinstance(raw_bss_off, str) else int(raw_bss_off)
     if bss_idx_off != TARGET_NO_BSS:
         if bss_idx_off < 0 or (bss_idx_off % 4) != 0 or bss_idx_off + 4 > bss_size:
             raise ValueError(f"targets bss_idx_off ({bss_idx_off}) must be 4-aligned inside --bss ({bss_size})")
     body = bytearray(struct.pack("<IHHII", TARGET_MAGIC, len(targets), 0, bss_idx_off, 0))
+    seen_oril: set[tuple[int, int]] = set()
     for ti, tgt in enumerate(targets):
         oril_b8 = int(tgt["oril_b8"], 0) if isinstance(tgt["oril_b8"], str) else int(tgt["oril_b8"])
         oril_bc = int(tgt["oril_bc"], 0) if isinstance(tgt["oril_bc"], str) else int(tgt["oril_bc"])
         if oril_b8 == 0 and oril_bc == 0:
             raise ValueError(f"target[{ti}] has (0, 0) ORIL signature; wildcard targets are forbidden")
+        if (oril_b8, oril_bc) in seen_oril:
+            raise ValueError(f"target[{ti}] duplicates ORIL signature ({oril_b8:#x}, {oril_bc:#x})")
+        seen_oril.add((oril_b8, oril_bc))
         hooks = tgt.get("hooks") or []
         patches = tgt.get("word_patches") or []
         if len(hooks) > 8:
@@ -111,6 +116,8 @@ def pack_targets_table(spec: dict, syms: dict[str, int], code_len: int, bss_size
             lib = _pack_lib_name(hk["lib"])
             lib_off = int(hk["offset"], 0) if isinstance(hk["offset"], str) else int(hk["offset"])
             orig = bytes.fromhex(hk["orig_hex"])
+            if not 1 <= len(orig) <= 16:
+                raise ValueError(f"target[{ti}].hooks[{hi}] orig_hex must be 1..16 bytes, got {len(orig)}")
             handler_sym = hk["handler_sym"]
             if handler_sym not in syms or not (syms[handler_sym] & 1):
                 raise ValueError(f"target[{ti}].hooks[{hi}] symbol {handler_sym!r} missing or not Thumb")

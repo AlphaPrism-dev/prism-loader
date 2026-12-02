@@ -140,6 +140,7 @@ static unsigned char shim[SHIM_CAP], zeros[SHIM_CAP], buffer[SHIM_CAP];
 static pid_t tids[512];
 static unsigned tid_count, attached;
 static unsigned char owned[512], stopped[512];
+static int stop_sig[512];
 
 /* ---- thread freeze (same protocol as the v1 guard) ---- */
 static int enumerate(pid_t *out, unsigned *count) {
@@ -172,8 +173,8 @@ static int resume(void) {
             else if (got == tids[n] && (WIFEXITED(st) || WIFSIGNALED(st))) { owned[n] = 0; continue; }
             else { result = -92; continue; }
         }
-        if (ptrace(PTRACE_DETACH, tids[n], 0, 0)) result = -92;
-        else { owned[n] = stopped[n] = 0; resumed++; }
+        if (ptrace(PTRACE_DETACH, tids[n], 0, (void *)(uintptr_t)stop_sig[n])) result = -92;
+        else { owned[n] = stopped[n] = 0; stop_sig[n] = 0; resumed++; }
     }
     printf("RESUME count=%u result=%d\n", resumed, result);
     return result;
@@ -182,6 +183,7 @@ static int resume(void) {
 static int freeze(void) {
     memset(owned, 0, sizeof(owned));
     memset(stopped, 0, sizeof(stopped));
+    memset(stop_sig, 0, sizeof(stop_sig));
     tid_count = attached = 0;
     int err = enumerate(tids, &tid_count);
     if (err) return err;
@@ -189,8 +191,25 @@ static int freeze(void) {
         if (ptrace(PTRACE_ATTACH, tids[i], 0, 0)) { resume(); return -93; }
         owned[i] = 1;
         attached++;
-        int st;
-        if (waitpid(tids[i], &st, __WALL) != tids[i] || !WIFSTOPPED(st)) { resume(); return -94; }
+        int st = 0;
+        int got_stop = 0;
+        for (int tries = 0; tries < 16; tries++) {
+            if (waitpid(tids[i], &st, __WALL) != tids[i] || !WIFSTOPPED(st)) {
+                resume();
+                return -94;
+            }
+            int sig = WSTOPSIG(st);
+            if (sig == SIGSTOP) {
+                got_stop = 1;
+                break;
+            }
+            if (!stop_sig[i]) stop_sig[i] = sig;
+            if (ptrace(PTRACE_CONT, tids[i], 0, 0)) {
+                resume();
+                return -94;
+            }
+        }
+        if (!got_stop) { resume(); return -94; }
         stopped[i] = 1;
     }
     pid_t after[512];
@@ -207,7 +226,7 @@ static int readmem(int fd, uint32_t a, void *out, size_t n) { return pread(fd, o
 static int poke(uint32_t a, const void *data, size_t n) {
     for (size_t off = 0; off < n; off += 4) {
         unsigned long w = 0;
-        if (sizeof(long) > 4) { /* host test ABI: keep the bytes above this 32-bit word */
+        if (sizeof(long) > 4 || (n - off) < sizeof(long)) { /* keep bytes above/after partial word */
             errno = 0;
             w = (unsigned long)ptrace(PTRACE_PEEKTEXT, tids[0], (void *)(uintptr_t)(a + off), 0);
             if (errno) return -1;
