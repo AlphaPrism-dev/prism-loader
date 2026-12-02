@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build Mod Loader v2. RX100M7 uses its released Phase B core.
-# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7] [--phase-b-archive FILE]
+# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|ilce_7rm3a|zv_e10|rx100m7] [--phase-b-archive FILE]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 usage() {
-    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7]"
+    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|ilce_7rm3a|zv_e10|rx100m7]"
     echo "  rx100m7 selects DSC-RX100M7 1.00 (29110_03.2021050601) and requires --phase-b-archive FILE."
 }
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
@@ -41,9 +41,14 @@ elif [[ "$TARGET" == "ilce_7c" ]]; then
     TARGET="a7c"
 elif [[ "$TARGET" == "a7m3" || "$TARGET" == "a7iii" ]]; then
     TARGET="ilce_7m3"
+elif [[ "$TARGET" == "zve10" || "$TARGET" == "zv-e10" ]]; then
+    TARGET="zv_e10"
 fi
 mkdir "$OUT"
 D=tools/native_camera/mlv2
+# WSL path only: this gcc/glibc line does not produce the shipped artifact. The guard in
+# artifacts/tests/mlv2-fw200-build-1/ is the zig/musl build (resolved by artifact evidence: its six-argument
+# __libc_start_main), see docs/evidence/notes/ilce6400-fw200-8257-macos-patch-notes.md.
 CC=arm-linux-gnueabi-gcc
 common=(-mthumb -mcpu=cortex-a5 -mfloat-abi=softfp -Os -ffreestanding -fno-builtin -nostdlib
         -nostartfiles -fno-stack-protector -fomit-frame-pointer -Wall -Wextra -Werror
@@ -71,6 +76,20 @@ elif [[ "$TARGET" == "a7c" ]]; then
 elif [[ "$TARGET" == "ilce_7m3" ]]; then
     # VFPv3-D16 is the FPU the CXD90045 kernel requires (E0656); no NEON may reach the camera (E0807).
     target_defs=(-DMLV2_TARGET_ILCE7M3=1 -mfpu=vfpv3-d16)
+    SHIM_LD="$D/shim.ld"
+    sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
+    RELOC_SHIM=0x05663800u
+    RELOC_VIEW=0x155f6000u
+elif [[ "$TARGET" == "ilce_7rm3a" ]]; then
+    # ILCE-7RM3A 8.2.6.0 (E2768): the ILCE-7M3 menu code; same FPU rule, VFP allowed, no NEON.
+    target_defs=(-DMLV2_TARGET_ILCE7RM3A=1 -mfpu=vfpv3-d16)
+    SHIM_LD="$D/shim.ld"
+    sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
+    RELOC_SHIM=0x05663800u
+    RELOC_VIEW=0x155f6000u
+elif [[ "$TARGET" == "zv_e10" ]]; then
+    # ZV-E10 2.02 (E2770): ILCE-6400 reference bases, guard and core relocate for the live layout.
+    target_defs=(-DMLV2_TARGET_ZVE10=1)
     SHIM_LD="$D/shim.ld"
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
@@ -119,7 +138,7 @@ python3 tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
 
 # The joint debugger package invokes this separate worker in the background.
 # Only the matching archive can supply executable code to it.
-if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "ilce_7m3" && ( "$TARGET" != "a6100" || -f "mods/ilce_6100/PhotonBin6MP.mod" ) ]]; then
+if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "ilce_7m3" && "$TARGET" != "ilce_7rm3a" && "$TARGET" != "zv_e10" && ( "$TARGET" != "a6100" || -f "mods/ilce_6100/PhotonBin6MP.mod" ) ]]; then
     if [[ "$TARGET" == "ilce_6400" || "$TARGET" == "a6100" || -f "mods/ilce_6400a/MenuTouchFull.mod" ]]; then
         mkdir "$OUT/companion" "$OUT/card"
         "$CC" -DMLV2_BARE_ARM -nostdlib -static -O2 -ffreestanding -fno-builtin \
@@ -167,7 +186,8 @@ python3 -m tools.research.pack_mod_v2 --elf "$OUT/test_mod.elf" --name "Submenu 
     --out "$OUT/SubmenuTest.mod" > /dev/null
 
 # ILCE-7M3: hookless diagnostic mods (E0807) and a NEON check on everything that runs inside im.elf.
-if [[ "$TARGET" == "ilce_7m3" ]]; then
+# The ILCE-7RM3A build (E2768) gets the same mods and check.
+if [[ "$TARGET" == "ilce_7m3" || "$TARGET" == "ilce_7rm3a" ]]; then
     "$CC" "${common[@]}" "${target_defs[@]}" -fpie -fvisibility=hidden -c "$D/hello_mod.c" -o "$OUT/hello_mod.o"
     arm-linux-gnueabi-ld --build-id=none -T "$D/mod_v2.ld" "$OUT/hello_mod.o" -o "$OUT/hello_mod.elf"
     python3 -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello A7M3" \

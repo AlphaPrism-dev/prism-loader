@@ -48,7 +48,11 @@ class Camera:
     def __init__(self, files, v1_state=None):
         self.files = dict(files)
         self.fds, self.next_fd, self.mm_next = {}, 3, MMAP0
+        self.active_mmaps = {}
+        self.affinity_fail = False
+        self.cacheflushes = []
         self.texts, self.log, self.calls = [], [], []
+        self.oril_b8, self.oril_bc, self.oril_valid = 0x644F1000, 0x000D0798, True
         m = self.m = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_THUMB)
         m.mem_map(self.shim_at & ~0xfff, 0x2000, uc.UC_PROT_READ | uc.UC_PROT_EXEC)   # RX like the real cave
         m.mem_write(self.shim_at, self.shim_image or shim_code)
@@ -118,9 +122,11 @@ class Camera:
         self.calls.append(n)
         res = 0
         if n == 5:
-            path = bytes(m.mem_read(a[0], 80)).split(b"\0")[0].decode()
+            path = bytes(m.mem_read(a[0], 128)).split(b"\0")[0].decode()
             if path.endswith("mod_loader.log"):
                 res = 99
+            elif path == "/dev/mem":
+                res = self.next_fd; self.next_fd += 1; self.fds[res] = ["devmem", 0, 0]
             elif path == "/tmp_bt/mlv2/sd-stopped" and a[1] == 0x441:
                 self.files[path] = b""
                 res = self.next_fd; self.next_fd += 1; self.fds[res] = ["file", b"", 0]
@@ -175,15 +181,34 @@ class Camera:
                     buf += struct.pack("<QqHB", 1, 0, rl, dtype) + nm.ljust(rl - 19, b"\0")
                 m.mem_write(a[1], buf); f[2] = True; res = len(buf)
         elif n == 10:                                       # unlink
-            path = bytes(m.mem_read(a[0], 80)).split(b"\0")[0].decode()
+            path = bytes(m.mem_read(a[0], 128)).split(b"\0")[0].decode()
             res = 0 if self.files.pop(path, None) is not None else -2
         elif n == 192:
-            res = self.mmap(a[1])
+            if a[4] in self.fds and self.fds[a[4]][0] == "devmem":
+                if a[5] == (0x035C6000 >> 12) and self.oril_valid:
+                    pg = self.mmap(4096)
+                    hdr = bytearray(4096)
+                    struct.pack_into("<3I", hdr, 0, 0xEA00000A, 0x4C49524F, 4)
+                    struct.pack_into("<2I", hdr, 0xB8, self.oril_b8, self.oril_bc)
+                    m.mem_write(pg, bytes(hdr))
+                    res = pg
+                else:
+                    res = 0xFFFFFFFF
+            else:
+                sz = (a[1] + 0xFFF) & ~0xFFF
+                res = self.mmap(a[1])
+                self.active_mmaps[res] = sz
+        elif n == 91:
+            self.active_mmaps.pop(a[0], None)
+            res = 0
         elif n == 125:
             m.mem_protect(a[0], a[1], uc.UC_PROT_ALL); res = 0
         elif n == 242:
             m.mem_write(a[2], struct.pack("<I", 1))
-        elif n in (241, 0x0F0002):
+        elif n == 241:
+            res = -1 if self.affinity_fail else 0
+        elif n == 0x0F0002:
+            self.cacheflushes.append((a[0], a[1]))
             res = 0
         else:
             raise AssertionError(f"unexpected syscall {n}")
@@ -791,8 +816,8 @@ if not IS_A6400A:
     cur_ctx = cam.u32(shim_slot + 16)
     ctx_dump = bytes(cam.m.mem_read(cur_ctx, 0x4000))
     mod0_off = ctx_dump.index(b"Test Mod" + b"\0" * 24)
-    m0 = ctx_dump[mod0_off : mod0_off + 500]
-    v2_mod0 = m0[:32] + m0[32:96] + m0[136 : 136 + 364]
+    m0 = ctx_dump[mod0_off : mod0_off + 532]
+    v2_mod0 = m0[:32] + m0[32:96] + m0[168 : 168 + 364]
     assert len(v2_mod0) == 460
     # Synthesize a live CTX_VERSION=2 context (0x5000 B) carrying the active V2Mod (460 B at +0x448)
     v2_ctx_addr = 0x35000000
@@ -840,5 +865,190 @@ cam.press(0)  # < Back
 check([t for off, t in cam.texts if off == 0x5470][-1] == "Mods" and
       [t for off, t in cam.texts if off == 0x9350 + 0xB60][-1] == "Look Beta",
       "returning to Mods shows active mod name on the folder row")
+
+print("Scenario 19: SMOD v2 TGT1 multi-target detection, word patching, bss handoff, and fail-closed refusal")
+tgt_code = struct.pack("<HHI", 0x4770, 0xBF00, 0x00000000)
+
+def make_tgt_mod(corrupt_fnv=False, bss_off=0, word_off=4):
+    hdr = struct.pack("<III32s6I", 0x444F4D53, 2, 64, b"UniMod".ljust(32, b"\0"),
+                      len(tgt_code), fnv1a_32(tgt_code), 16, 1, 0, 0)
+    t_body = bytearray(struct.pack("<IHHII", 0x31544754, 2, 0, bss_off, 0))
+    lib_name = b"libObj.so".ljust(24, b"\0")
+    tmpl = b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf" + struct.pack("<I", 1)
+    for b8, bc, h_off, w_val in ((0x644F1000, 0x000D0798, 0x200, 0x210),
+                                 (0x644D3380, 0x000CEE64, 0x300, 0x310)):
+        t_body += struct.pack("<IIBBH", b8, bc, 1, 1, 0)
+        t_body += struct.pack("<24sIBBH16s16s", lib_name, h_off, 12, 8, 0,
+                              ORIG12.ljust(16, b"\0"), tmpl.ljust(16, b"\0"))
+        t_body += struct.pack("<I24sI", word_off, lib_name, w_val)
+    fnv = fnv1a_32(bytes(t_body)) ^ (1 if corrupt_fnv else 0)
+    return hdr + tgt_code + bytes(t_body) + struct.pack("<I", fnv)
+
+libobj_live = 0x05D28000
+for oril_pair, exp_idx, exp_hook, exp_other, exp_word in (
+    ((0x644F1000, 0x000D0798), 0, libobj_live + 0x200, libobj_live + 0x300, libobj_live + 0x210),
+    ((0x644D3380, 0x000CEE64), 1, libobj_live + 0x300, libobj_live + 0x200, libobj_live + 0x310),
+):
+    c19 = Camera({
+        "/tmp_bt/mlv2/core.bin": core_bin,
+        "/tmp_bt/mods/UniMod.mod": make_tgt_mod(),
+        "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+    })
+    c19.oril_b8, c19.oril_bc = oril_pair
+    c19.m.mem_map(libobj_live, 0x1000)
+    c19.m.mem_map(0x064C5000, 0x2000)
+    c19.m.mem_write(libobj_live + 0x200, ORIG12)
+    c19.m.mem_write(libobj_live + 0x300, ORIG12)
+    c19.open_menu()
+    c19.press(0)
+    texts = [t for _, t in c19.texts]
+    check(any("ON" in t for t in texts), f"TGT1 target {exp_idx} enabled ON ({texts})")
+    check(bytes(c19.m.mem_read(exp_hook, 12))[:8] == b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf",
+          f"TGT1 target {exp_idx} patched its hook")
+    check(bytes(c19.m.mem_read(exp_other, 12)) == ORIG12,
+          f"TGT1 target {exp_idx} left other target untouched")
+    mod_base = int([l.split()[1] for l in c19.log if l.startswith("mod_on ")][0], 16)
+    check(struct.unpack("<I", c19.m.mem_read(mod_base + 4, 4))[0] == exp_word,
+          f"TGT1 target {exp_idx} patched word at code+4")
+    check(struct.unpack("<I", c19.m.mem_read(mod_base + len(tgt_code), 4))[0] == exp_idx,
+          f"TGT1 target {exp_idx} wrote target_idx to __smod_bss")
+    c19.press(0)
+    check(bytes(c19.m.mem_read(exp_hook, 12)) == ORIG12,
+          f"TGT1 target {exp_idx} OFF reverts hook")
+
+# Unknown ORIL fails closed (tgt_nomatch, ERR, zero patches)
+c_bad = Camera({
+    "/tmp_bt/mlv2/core.bin": core_bin,
+    "/tmp_bt/mods/UniMod.mod": make_tgt_mod(),
+    "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+})
+c_bad.oril_b8, c_bad.oril_bc = 0x11111111, 0x22222222
+c_bad.m.mem_map(libobj_live, 0x1000)
+c_bad.m.mem_map(0x064C5000, 0x2000)
+c_bad.m.mem_write(libobj_live + 0x200, ORIG12)
+texts = c_bad.open_menu()
+check(any(l.startswith("tgt_nomatch") for l in c_bad.log) and any("ERR" in t for t in texts),
+      f"unknown ORIL logged tgt_nomatch and shows ERR ({texts})")
+c_bad.press(0)
+check(bytes(c_bad.m.mem_read(libobj_live + 0x200, 12)) == ORIG12,
+      "unknown ORIL refuses toggle and leaves hook bytes untouched")
+
+# Corrupt TGT1 FNV is rejected at scan
+c_fnv = Camera({
+    "/tmp_bt/mlv2/core.bin": core_bin,
+    "/tmp_bt/mods/UniMod.mod": make_tgt_mod(corrupt_fnv=True),
+    "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+})
+c_fnv.m.mem_map(libobj_live, 0x1000)
+c_fnv.m.mem_map(0x064C5000, 0x2000)
+texts = c_fnv.open_menu()
+check(any("No mods found" in t for t in texts), f"corrupt TGT1 FNV rejected ({texts})")
+
+# 32-bit wraparound offsets (0xFFFFFFFC + 4 == 0) must be rejected at scan
+for label, mod_bytes in (
+    ("bss_idx_off wrap", make_tgt_mod(bss_off=0xFFFFFFFC)),
+    ("word code_off wrap", make_tgt_mod(word_off=0xFFFFFFFC)),
+):
+    c_wrap = Camera({
+        "/tmp_bt/mlv2/core.bin": core_bin,
+        "/tmp_bt/mods/UniMod.mod": mod_bytes,
+        "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+    })
+    c_wrap.m.mem_map(libobj_live, 0x1000)
+    c_wrap.m.mem_map(0x064C5000, 0x2000)
+    texts = c_wrap.open_menu()
+    check(any("No mods found" in t for t in texts), f"TGT1 {label} rejected ({texts})")
+
+# Wrapping code_size + bss_size in SMOD v2 header must be rejected at scan
+wrap_hdr = struct.pack("<III32s6I", 0x444F4D53, 2, 0, b"WrapMod".ljust(32, b"\0"),
+                       0x10000, 0, 0xFFFF1000, 0, 0, 0)
+c_hdr_wrap = Camera({
+    "/tmp_bt/mlv2/core.bin": core_bin,
+    "/tmp_bt/mods/Wrap.mod": wrap_hdr + b"\x00" * 0x10000,
+})
+texts = c_hdr_wrap.open_menu()
+check(any("No mods found" in t for t in texts), f"wrapping code_size + bss_size rejected ({texts})")
+
+# Reloading an enabled TGT1 mod with an unmatched ORIL must fail closed (reload_err_invalid)
+if b"/tmp_bt/mlv2/reload" in core_bin:
+    c_rel = Camera({
+        "/tmp_bt/mlv2/core.bin": core_bin,
+        "/tmp_bt/mods/UniMod.mod": make_tgt_mod(),
+        "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+    })
+    c_rel.oril_b8, c_rel.oril_bc = 0x644F1000, 0x000D0798
+    c_rel.m.mem_map(libobj_live, 0x1000)
+    c_rel.m.mem_map(0x064C5000, 0x2000)
+    c_rel.m.mem_write(libobj_live + 0x200, ORIG12)
+    c_rel.open_menu()
+    c_rel.press(0)
+    hook_now = bytes(c_rel.m.mem_read(libobj_live + 0x200, 12))
+    check(hook_now[:8] == b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf", "TGT1 mod enabled before reload")
+    # Replace file with a valid TGT1 mod whose ORIL signatures do not match the running body
+    t_body_nomatch = bytearray(struct.pack("<IHHII", 0x31544754, 1, 0, 0, 0))
+    lib_name = b"libObj.so".ljust(24, b"\0")
+    tmpl = b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf" + struct.pack("<I", 1)
+    t_body_nomatch += struct.pack("<IIBBH", 0x99999999, 0x88888888, 1, 0, 0)
+    t_body_nomatch += struct.pack("<24sIBBH16s16s", lib_name, 0x200, 12, 8, 0,
+                                  ORIG12.ljust(16, b"\0"), tmpl.ljust(16, b"\0"))
+    hdr_nomatch = struct.pack("<III32s6I", 0x444F4D53, 2, 64, b"UniMod".ljust(32, b"\0"),
+                              len(tgt_code), fnv1a_32(tgt_code), 16, 1, 0, 0)
+    c_rel.files["/tmp_bt/mods/UniMod.mod"] = (
+        hdr_nomatch + tgt_code + bytes(t_body_nomatch) + struct.pack("<I", fnv1a_32(bytes(t_body_nomatch)))
+    )
+    res, _ = reload(c_rel, "UniMod.mod")
+    check(res.startswith("reload_err_invalid") and bytes(c_rel.m.mem_read(libobj_live + 0x200, 12)) == hook_now,
+          f"TGT1 reload with unmatched ORIL fails closed ({res})")
+
+# Rescanning a disabled TGT1 mod whose trailer changed to an unmatched ORIL (same .text FNV) must keep invalid=1
+c_rescan_err = Camera({
+    "/tmp_bt/mlv2/core.bin": core_bin,
+    "/tmp_bt/mods/UniMod.mod": make_tgt_mod(),
+    "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+})
+c_rescan_err.oril_b8, c_rescan_err.oril_bc = 0x644F1000, 0x000D0798
+c_rescan_err.m.mem_map(libobj_live, 0x1000)
+c_rescan_err.m.mem_map(0x064C5000, 0x2000)
+c_rescan_err.m.mem_write(libobj_live + 0x200, ORIG12)
+texts_ok = c_rescan_err.open_menu()
+check("UniMod" in texts_ok and "OFF" in texts_ok, f"UniMod initially OFF ({texts_ok})")
+t_body_nomatch = bytearray(struct.pack("<IHHII", 0x31544754, 1, 0, 0, 0))
+lib_name = b"libObj.so".ljust(24, b"\0")
+tmpl = b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf" + struct.pack("<I", 1)
+t_body_nomatch += struct.pack("<IIBBH", 0x99999999, 0x88888888, 1, 0, 0)
+t_body_nomatch += struct.pack("<24sIBBH16s16s", lib_name, 0x200, 12, 8, 0,
+                              ORIG12.ljust(16, b"\0"), tmpl.ljust(16, b"\0"))
+hdr_nomatch = struct.pack("<III32s6I", 0x444F4D53, 2, 64, b"UniMod".ljust(32, b"\0"),
+                          len(tgt_code), fnv1a_32(tgt_code), 16, 1, 0, 0)
+c_rescan_err.files["/tmp_bt/mods/UniMod.mod"] = (
+    hdr_nomatch + tgt_code + bytes(t_body_nomatch) + struct.pack("<I", fnv1a_32(bytes(t_body_nomatch)))
+)
+texts_bad = c_rescan_err.open_menu()
+check("UniMod" in texts_bad and "ERR" in texts_bad,
+      f"rescan preserves new trailer ERR even with unchanged .text FNV ({texts_bad})")
+c_rescan_err.press(0)
+check(bytes(c_rescan_err.m.mem_read(libobj_live + 0x200, 12)) == ORIG12,
+      "rescan-invalidated mod cannot be enabled")
+
+# Scenario 21: failed core load (core_bad) unmaps its RWX buffer (no leak)
+bad_core = bytearray(core_bin)
+bad_core[-1] ^= 0xFF
+c_bad = Camera({"/tmp_bt/mlv2/core.bin": bytes(bad_core)})
+c_bad.open_menu()
+mmaps_after1 = dict(c_bad.active_mmaps)
+check(list(mmaps_after1.values()) == [4096], f"failed core_bad unmaps RWX allocation (only ShimState 4KiB remains: {mmaps_after1})")
+c_bad.open_menu()
+check(c_bad.active_mmaps == mmaps_after1, f"repeated core_bad does not leak RWX allocations ({c_bad.active_mmaps})")
+
+# Scenario 22: long subfolder mod path (>80 chars) loads cleanly, and ml_flush_all falls back when setaffinity fails
+long_folder = "LongFolderName_123456"
+long_mod = "VeryLongSubfolderModFilename_123456789012345.mod"
+long_path = f"/tmp_bt/mods/{long_folder}/{long_mod}"
+assert len(long_path) > 80
+c_long = Camera({"/tmp_bt/mlv2/core.bin": core_bin, long_path: testmod})
+c_long.affinity_fail = True
+texts = c_long.open_menu()
+check(long_folder in texts, f"long subfolder path >80 chars scanned ({texts})")
+check(len(c_long.cacheflushes) > 0, "ml_flush_all still issues cacheflush when sched_setaffinity fails")
 
 print("ALL SCENARIOS PASSED")

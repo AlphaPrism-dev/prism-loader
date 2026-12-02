@@ -53,6 +53,38 @@
 #define MLV2_ROW_LABEL        0x7a8u    /* item name GEN_Label (0x7c8) */
 #define MLV2_ROW_VALUE        0xb18u    /* value GEN_Label (0xb60) */
 #define MLV2_MENU_TABBAR_ICON 0x960u    /* GEN_Icon before tab box 0 (0x97c) */
+#elif defined(MLV2_TARGET_ILCE7RM3A)
+/* ILCE-7RM3A 8.2.6.0, 37161_01.2021032401 (viewUnified2.so e2ebab96..., E2768, ilce7rm3a_layout.py): the
+ * ILCE-7M3 4.04 PAS_MenuListTab code and members at other offsets. ILCE-6400 reference bases. */
+#define MLV2_REF_VIEW_BASE    0x155e6000u
+#define MLV2_REF_TESTCMD_BASE 0x05660000u
+#define MLV2_SET_TEXT_OFF     0x153f44u   /* GEN_Label::setTextDirect@plt (Thumb veneer) */
+#define MLV2_SET_MODE_OFF     0x15a2b8u   /* ux::wgtsys::Widget::setMode@plt (Thumb veneer) */
+#define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xab7a2cu)   /* end of .bss (0xa48c58 + 0x6edd4) */
+#define MLV2_REF_SHIM_ADDR    0x05662800u
+/* PAS_MenuListTab refresh(menu): vtable slot 107 (word at 0x8bccc4), the slot of 0x5ac110 on the ILCE-6400. */
+#define MLV2_MENU_REFRESH_OFF 0x56f06cu
+#define MLV2_MENU_TAB         0x1d4u
+#define MLV2_MENU_PAGE        0x1d8u
+#define MLV2_MENU_ROW         0x1dcu
+#define MLV2_MENU_TITLE       0x542cu
+#define MLV2_MENU_ROWS        0x9298u
+#define MLV2_MENU_ROW_STRIDE  0x10a8u
+#define MLV2_ROW_LABEL        0x7a8u
+#define MLV2_ROW_VALUE        0xb18u
+#define MLV2_MENU_TABBAR_ICON 0x960u
+#elif defined(MLV2_TARGET_ZVE10)
+/* ZV-E10 2.02, build 8.2.7.6 (viewUnified2.so bdf0690f..., E2770, zve10_layout.py). Reference bases
+ * are the ILCE-6400 ones; the guard and the core take the live bases from /proc/<pid>/maps. The
+ * PAS_MenuListTab and PAS_BtnPopup members are the ILCE-6400 ones (default block below). */
+#define MLV2_REF_VIEW_BASE    0x155e6000u
+#define MLV2_REF_TESTCMD_BASE 0x05660000u
+#define MLV2_SET_TEXT_OFF     0x1871d0u   /* GEN_Label::setTextDirect@plt (Thumb veneer) */
+#define MLV2_SET_MODE_OFF     0x18e248u   /* ux::wgtsys::Widget::setMode@plt (Thumb veneer) */
+/* PAS_MenuListTab refresh(menu): binding 0x861bbc + tab bar, page dots, rows 0x862320 (vtable word 0xc09fd8). */
+#define MLV2_MENU_REFRESH_OFF 0x8629f8u
+#define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xe4fb10u)   /* end of .bss (0xda7230 + 0xa88e0) */
+#define MLV2_REF_SHIM_ADDR    0x05662800u
 #else
 #define MLV2_REF_VIEW_BASE    0x155e6000u
 #define MLV2_REF_TESTCMD_BASE 0x05660000u
@@ -187,6 +219,15 @@ typedef struct __attribute__((packed)) {
 #define SMOD_SUBMENU_MAGIC        0x554e4d53u   /* "SMNU" */
 #define SMOD_SUBMENU_MAX_ITEMS    8u
 #define SMOD_SUBMENU_MAX_OPTS     6u
+/* flags bit 6: a multi-target descriptor table ("TGT1") follows the code (and RLC1/SMNU if set):
+ *   SmodTargetHeader (16 bytes) + target_count x (SmodTargetEntry + hooks + word_patches) + fnv1a_32.
+ * Each entry carries (oril_b8, oril_bc), library-relative hooks, and optional 32-bit word patches
+ * applied after the code FNV check. Requires SmodV2Header.hook_count == 0. */
+#define SMOD_V2_FLAG_TARGETS      64u
+#define SMOD_TARGET_MAGIC         0x31544754u   /* "TGT1" */
+#define SMOD_MAX_TARGETS          16u
+#define SMOD_MAX_TARGET_PATCHES   8u
+#define SMOD_TARGET_NO_BSS        0xffffffffu
 #define SMOD_RELOC_MAGIC      0x31434c52u   /* "RLC1" */
 #define SMOD_RELOC_MAX_LIBS   8u
 #define SMOD_RELOC_MAX        1024u
@@ -217,8 +258,34 @@ typedef struct __attribute__((packed)) {
     uint8_t  tmpl[SMOD_MAX_PATCH];
 } SmodV2Hook;
 
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint16_t target_count, flags;
+    uint32_t bss_idx_off, reserved;
+} SmodTargetHeader;
+typedef struct __attribute__((packed)) {
+    uint32_t oril_b8, oril_bc;
+    uint8_t  hook_count, patch_count;
+    uint16_t reserved;
+} SmodTargetEntry;
+typedef struct __attribute__((packed)) {
+    char     lib_name[24];
+    uint32_t lib_off;
+    uint8_t  patch_size, fixup_off;
+    uint16_t reserved;
+    uint8_t  orig_bytes[SMOD_MAX_PATCH];
+    uint8_t  tmpl[SMOD_MAX_PATCH];
+} SmodTargetHook;
+typedef struct __attribute__((packed)) {
+    uint32_t code_off;
+    char     lib_name[24];
+    uint32_t value;
+} SmodTargetWord;
+
 _Static_assert(sizeof(SmodV1Header) == 68 && sizeof(SmodV2Header) == 68, "SMOD header size");
 _Static_assert(sizeof(SmodV1Hook) == 40 && sizeof(SmodV2Hook) == 40, "SMOD hook size");
 _Static_assert(sizeof(SmodSubmenuHeader) == 12 && sizeof(SmodSubmenuItem) == 136, "SMNU layout");
+_Static_assert(sizeof(SmodTargetHeader) == 16 && sizeof(SmodTargetEntry) == 12, "TGT1 header size");
+_Static_assert(sizeof(SmodTargetHook) == 64 && sizeof(SmodTargetWord) == 32, "TGT1 record size");
 
 #endif

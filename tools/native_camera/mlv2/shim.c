@@ -27,7 +27,11 @@ static ShimState *shim_state(int create) {
     }
     if (!create) return 0;
     uint32_t m = ml_mmap_rwx(4096u);
-    if (!m || ml_make_rwx((uint32_t)&mlv2_slot, 4u) < 0) return 0;
+    if (!m) return 0;
+    if (ml_make_rwx((uint32_t)&mlv2_slot, 4u) < 0) {
+        ml_munmap(m, 4096u);
+        return 0;
+    }
     s = (ShimState *)m;
     ml_memset(s, 0, sizeof(*s));
     s->magic = MLV2_SHIM_MAGIC;
@@ -48,16 +52,22 @@ static void shim_try_core(ShimState *s) {
         ml_close(fd);
         return;
     }
+    uint32_t map_len = (h.code_size + 0xfffu) & ~0xfffu;
     uint32_t base = ml_mmap_rwx(h.code_size);
     int n = base ? ml_read(fd, (void *)base, h.code_size) : -1;
     ml_close(fd);
     if (n != (int)h.code_size || ml_fnv1a((const uint8_t *)base, h.code_size) != h.fnv1a_32) {
+        if (base) ml_munmap(base, map_len);
         ml_log("core_bad", h.fnv1a_32);
         return;
     }
     ml_flush_all(base, base + h.code_size);
     int rc = ((int (*)(ShimState *))(base + h.init_off))(s);
-    if (rc) { ml_log("core_reject", (uint32_t)rc); return; }   /* previous core stays active */
+    if (rc) {
+        ml_munmap(base, map_len);
+        ml_log("core_reject", (uint32_t)rc);
+        return;
+    }   /* previous core stays active */
     s->core_fnv = h.fnv1a_32;
     s->core_base = base;
     s->core_loads++;
