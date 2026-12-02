@@ -140,6 +140,7 @@ static unsigned char shim[SHIM_CAP], zeros[SHIM_CAP], buffer[SHIM_CAP];
 static pid_t tids[512];
 static unsigned tid_count, attached;
 static unsigned char owned[512], stopped[512];
+static int stop_sig[512];
 
 /* ---- thread freeze (same protocol as the v1 guard) ---- */
 static int enumerate(pid_t *out, unsigned *count) {
@@ -172,8 +173,8 @@ static int resume(void) {
             else if (got == tids[n] && (WIFEXITED(st) || WIFSIGNALED(st))) { owned[n] = 0; continue; }
             else { result = -92; continue; }
         }
-        if (ptrace(PTRACE_DETACH, tids[n], 0, 0)) result = -92;
-        else { owned[n] = stopped[n] = 0; resumed++; }
+        if (ptrace(PTRACE_DETACH, tids[n], 0, (void *)(uintptr_t)stop_sig[n])) result = -92;
+        else { owned[n] = stopped[n] = 0; stop_sig[n] = 0; resumed++; }
     }
     printf("RESUME count=%u result=%d\n", resumed, result);
     return result;
@@ -182,6 +183,7 @@ static int resume(void) {
 static int freeze(void) {
     memset(owned, 0, sizeof(owned));
     memset(stopped, 0, sizeof(stopped));
+    memset(stop_sig, 0, sizeof(stop_sig));
     tid_count = attached = 0;
     int err = enumerate(tids, &tid_count);
     if (err) return err;
@@ -189,8 +191,25 @@ static int freeze(void) {
         if (ptrace(PTRACE_ATTACH, tids[i], 0, 0)) { resume(); return -93; }
         owned[i] = 1;
         attached++;
-        int st;
-        if (waitpid(tids[i], &st, __WALL) != tids[i] || !WIFSTOPPED(st)) { resume(); return -94; }
+        int st = 0;
+        int got_stop = 0;
+        for (int tries = 0; tries < 16; tries++) {
+            if (waitpid(tids[i], &st, __WALL) != tids[i] || !WIFSTOPPED(st)) {
+                resume();
+                return -94;
+            }
+            int sig = WSTOPSIG(st);
+            if (sig == SIGSTOP) {
+                got_stop = 1;
+                break;
+            }
+            if (!stop_sig[i]) stop_sig[i] = sig;
+            if (ptrace(PTRACE_CONT, tids[i], 0, 0)) {
+                resume();
+                return -94;
+            }
+        }
+        if (!got_stop) { resume(); return -94; }
         stopped[i] = 1;
     }
     pid_t after[512];
@@ -207,7 +226,7 @@ static int readmem(int fd, uint32_t a, void *out, size_t n) { return pread(fd, o
 static int poke(uint32_t a, const void *data, size_t n) {
     for (size_t off = 0; off < n; off += 4) {
         unsigned long w = 0;
-        if (sizeof(long) > 4) { /* host test ABI: keep the bytes above this 32-bit word */
+        if (sizeof(long) > 4 || (n - off) < sizeof(long)) { /* keep bytes above/after partial word */
             errno = 0;
             w = (unsigned long)ptrace(PTRACE_PEEKTEXT, tids[0], (void *)(uintptr_t)(a + off), 0);
             if (errno) return -1;
@@ -349,8 +368,16 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 3 && !strcmp(argv[1], "fnv")) return file_fnv(argv[2]);
     int op = argc == 3 ? (!strcmp(argv[1], "check") ? 0 : !strcmp(argv[1], "install") ? 1 :
-                          !strcmp(argv[1], "upgrade") ? 2 : -1) : -1;
+                          !strcmp(argv[1], "upgrade") ? 2 :
+#ifdef MLV2_DIAG_RESTORE
+                          !strcmp(argv[1], "restore") ? 3 :
+#endif
+                          -1) : -1;
+#ifdef MLV2_DIAG_RESTORE
+    if (op < 0) { fprintf(stderr, "usage: mlv2_guard check|install|upgrade|restore REQUEST\n"); return 2; }
+#else
     if (op < 0) { fprintf(stderr, "usage: mlv2_guard check|install|upgrade REQUEST\n"); return 2; }
+#endif
     uint32_t h[9], v1[4][3], nrel = 0, rel[MAX_RELOCS];
     FILE *f = fopen(argv[2], "rb");
     int ok = f && fread(h, 4, 9, f) == 9 && h[0] == REQ_MAGIC && (h[1] == 1u || h[1] == 2u) && h[2] == SHIM_ADDR &&
@@ -405,6 +432,37 @@ int main(int argc, char **argv) {
     const char *cave = !memcmp(buffer, zeros, h[3]) ? "zero" : !memcmp(buffer + 4, shim + 4, h[3] - 4) ? "shim" : "other";
     printf("STATE hooks=%s v1_build=%d shim=%s\n", state, v1_build, cave);
     if (op == 0) goto done;
+#ifdef MLV2_DIAG_RESTORE
+    /* Diagnostic op only (BM-4.2 arm R): undo the install under the same freeze/PC protocol,
+     * i.e. put the three stock hook sequences back and revert any rectangle slot that still
+     * holds patch_rect, leaving the shim cave (inert: nothing jumps to it) in place. */
+    if (op == 3) {
+        if (strcmp(state, "v2") || strcmp(cave, "shim")) { printf("RESTORE_REFUSED state=%s cave=%s\n", state, cave); result = -18; goto done; }
+        if ((result = pcs_clear())) goto done;
+        struct patch plan[3] = {
+            {V(HOOK_SET_ROOT), 16, v2_sr, orig_set_root},
+            {V(HOOK_REFRESH), 16, v2_rf, orig_refresh},
+            {V(HOOK_OPEN_ITEM), 12, v2_oi, orig_open_item},
+        };
+        for (unsigned i = 0; i < 3; i++) {
+            if (poke(plan[i].addr, plan[i].to, plan[i].size) || readmem(fd, plan[i].addr, buffer, plan[i].size) ||
+                memcmp(buffer, plan[i].to, plan[i].size)) { result = -19; goto done; }
+        }
+        const uint32_t rects[4] = {V(RECT_TBL1_SLOT6), V(RECT_TBL2_SLOT6),
+                                   V(RECT_TBL1_SLOT6_FW200), V(RECT_TBL2_SLOT6_FW200)};
+        int reverted = 0;
+        for (unsigned i = 0; i < 4; i++) {
+            unsigned char cur[8];
+            if (readmem(fd, rects[i], cur, 8)) { result = -11; goto done; }
+            if (memcmp(cur, patch_rect, 8)) continue;
+            if (poke(rects[i], orig_rect, 8) || readmem(fd, rects[i], cur, 8) || memcmp(cur, orig_rect, 8)) { result = -19; goto done; }
+            reverted++;
+        }
+        printf("RESTORED hooks=stock rect_slots=%d\n", reverted);
+        changed = 1;
+        goto done;
+    }
+#endif
     if (!strcmp(state, "v2") && !strcmp(cave, "shim")) { printf("ALREADY_INSTALLED\n"); goto done; }
     if (strcmp(cave, "zero")) { result = -12; goto done; }
     if ((op == 1 && strcmp(state, "stock")) || (op == 2 && strcmp(state, "v1"))) { result = -13; goto done; }
@@ -423,6 +481,24 @@ int main(int argc, char **argv) {
     }
     if ((result = pcs_clear())) goto done;
 
+#ifdef MLV2_SKIP_POKE
+    /* Diagnostic build only (BM-4.2 arm F): run the same freeze -> readback -> resume sequence
+     * as install but issue no writes at all, so the run carries the install transient alone.
+     * Never used by the shipped guard; the default build is byte-untouched by this block. */
+    printf("SKIP_POKE plan=6 writes=0\n");
+#elif defined(MLV2_CAVE_ONLY)
+    /* Diagnostic build only (BM-4.2 cave-only arm): write the shim cave and nothing else - no
+     * hook jumps, no rectangle slots - so the arm isolates the cave bytes from every other write.
+     * Never used by the shipped guard. */
+    if (poke(SHIM_AT, shim, h[3]) || readmem(fd, SHIM_AT, buffer, h[3]) || memcmp(buffer, shim, h[3])) {
+        int rb = poke(SHIM_AT, zeros, h[3]);
+        printf("ROLLBACK cave failed=%d\n", rb);
+        result = rb ? -16 : -15;
+        goto done;
+    }
+    changed = 1;
+    printf("CAVE_ONLY shim=%08x..%08x hooks=stock rects=stock\n", SHIM_AT, SHIM_AT + h[3]);
+#else
     struct patch plan[6] = {
         {SHIM_AT, h[3], zeros, shim},
         {rect1_addr, 8, rect_from, patch_rect},
@@ -444,6 +520,7 @@ int main(int argc, char **argv) {
     changed = 1;
     printf("%s shim=%08x..%08x hooks=%08x,%08x,%08x\n", op == 1 ? "INSTALLED" : "UPGRADED",
            SHIM_AT, SHIM_AT + h[3], h[4], h[5], h[6]);
+#endif
 done:
     if (op) { int r = resume(); if (!result) result = r; }
     close(fd);

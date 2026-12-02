@@ -5,10 +5,13 @@
 #include <stdint.h>
 
 #define ML_O_RDONLY       0
+#define ML_O_SYNC         0x101000
 #define ML_O_WR_CREAT_APP 0x441
 #define ML_O_WR_CREAT_TRUNC 0x241
 #define ML_O_DIRECTORY    040000
+#define ML_PROT_READ      1
 #define ML_PROT_RWX       7
+#define ML_MAP_SHARED     1
 #define ML_MAP_ANON_PRIV  0x22
 
 static inline int ml_sc3(int n, int a, int b, int c) {
@@ -39,6 +42,22 @@ static inline uint32_t ml_mmap_rwx(uint32_t len) {
     return (uint32_t)r0 >= 0xfffff000u ? 0u : (uint32_t)r0;
 }
 
+static inline uint32_t ml_mmap_ro_page(int fd, uint32_t pgoff) {
+    register int r0 __asm__("r0") = 0;
+    register int r1 __asm__("r1") = 4096;
+    register int r2 __asm__("r2") = ML_PROT_READ;
+    register int r3 __asm__("r3") = ML_MAP_SHARED;
+    register int r4 __asm__("r4") = fd;
+    register int r5 __asm__("r5") = (int)pgoff;
+    register int r7 __asm__("r7") = 192; /* mmap2 */
+    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r5), "r"(r7) : "memory");
+    return (uint32_t)r0 >= 0xfffff000u ? 0u : (uint32_t)r0;
+}
+
+static inline int ml_munmap(uint32_t addr, uint32_t len) {
+    return ml_sc3(91, (int)addr, (int)len, 0);
+}
+
 static inline void ml_cacheflush(uint32_t beg, uint32_t end) {
     register uint32_t r0 __asm__("r0") = beg, r1 __asm__("r1") = end, r2 __asm__("r2") = 0;
     register uint32_t r7 __asm__("r7") = 0x0f0002u;
@@ -52,12 +71,17 @@ static inline int ml_affinity(int nr, uint32_t *mask) { /* 241 set, 242 get; cal
 /* cacheflush maintains only the calling CPU on this kernel (4x Cortex-A5, 3.0.27); flush on each. */
 static inline void ml_flush_all(uint32_t beg, uint32_t end) {
     uint32_t old = 0, mask;
+    int flushed = 0;
     ml_affinity(242, &old);
     for (uint32_t cpu = 0; cpu < 4u; cpu++) {
         mask = 1u << cpu;
-        if (ml_affinity(241, &mask) == 0) ml_cacheflush(beg, end);
+        if (ml_affinity(241, &mask) == 0) {
+            ml_cacheflush(beg, end);
+            flushed = 1;
+        }
     }
     if (old) ml_affinity(241, &old);
+    if (!flushed) ml_cacheflush(beg, end);
 }
 
 static inline int ml_make_rwx(uint32_t addr, uint32_t len) {

@@ -37,8 +37,13 @@ FLAG_RELOC = 4
 FLAG_AUTO_ON = 8
 FLAG_ACTION = 16   # command item: press starts it and closes the menu (no ON/OFF switch)
 FLAG_SUBMENU = 32  # nested submenu item: SMNU trailer defines configurable options
+FLAG_TARGETS = 64  # multi-target descriptor table: TGT1 trailer selects hooks/words by ORIL
 RELOC_MAGIC = 0x31434C52
 SUBMENU_MAGIC = 0x554E4D53
+TARGET_MAGIC = 0x31544754
+TARGET_NO_BSS = 0xFFFFFFFF
+MAX_TARGETS = 16
+MAX_TARGET_PATCHES = 8
 SUBMENU_MAX_ITEMS = 8
 SUBMENU_MAX_OPTS = 6
 
@@ -69,6 +74,66 @@ def pack_submenu_table(items: list[tuple[str, int, list[str]]], bss_off: int, bs
             opt_blob[idx * 18 : idx * 18 + len(ob)] = ob
         body += struct.pack("<BB2x24s", len(opts), default_idx, lbl_b.ljust(24, b"\x00"))
         body += opt_blob
+    body += struct.pack("<I", fnv1a_32(bytes(body)))
+    return bytes(body)
+
+
+def _pack_lib_name(name: str) -> bytes:
+    b = name.encode("ascii")
+    if len(b) > 23:
+        raise ValueError(f"library name {name!r} exceeds 23 ASCII bytes")
+    return b.ljust(24, b"\x00")
+
+
+def pack_targets_table(spec: dict, syms: dict[str, int], code_len: int, bss_size: int) -> bytes:
+    """Pack a TGT1 multi-target trailer (header + entries + hooks + word patches + FNV-1a)."""
+    targets = spec.get("targets") or []
+    if not 1 <= len(targets) <= MAX_TARGETS:
+        raise ValueError(f"targets must have 1..{MAX_TARGETS} entries, got {len(targets)}")
+    raw_bss_off = spec.get("bss_idx_off", TARGET_NO_BSS)
+    bss_idx_off = int(raw_bss_off, 0) if isinstance(raw_bss_off, str) else int(raw_bss_off)
+    if bss_idx_off != TARGET_NO_BSS:
+        if bss_idx_off < 0 or (bss_idx_off % 4) != 0 or bss_idx_off + 4 > bss_size:
+            raise ValueError(f"targets bss_idx_off ({bss_idx_off}) must be 4-aligned inside --bss ({bss_size})")
+    body = bytearray(struct.pack("<IHHII", TARGET_MAGIC, len(targets), 0, bss_idx_off, 0))
+    seen_oril: set[tuple[int, int]] = set()
+    for ti, tgt in enumerate(targets):
+        oril_b8 = int(tgt["oril_b8"], 0) if isinstance(tgt["oril_b8"], str) else int(tgt["oril_b8"])
+        oril_bc = int(tgt["oril_bc"], 0) if isinstance(tgt["oril_bc"], str) else int(tgt["oril_bc"])
+        if oril_b8 == 0 and oril_bc == 0:
+            raise ValueError(f"target[{ti}] has (0, 0) ORIL signature; wildcard targets are forbidden")
+        if (oril_b8, oril_bc) in seen_oril:
+            raise ValueError(f"target[{ti}] duplicates ORIL signature ({oril_b8:#x}, {oril_bc:#x})")
+        seen_oril.add((oril_b8, oril_bc))
+        hooks = tgt.get("hooks") or []
+        patches = tgt.get("word_patches") or []
+        if len(hooks) > 8:
+            raise ValueError(f"target[{ti}] exceeds 8 hooks")
+        if len(patches) > MAX_TARGET_PATCHES:
+            raise ValueError(f"target[{ti}] exceeds {MAX_TARGET_PATCHES} word_patches")
+        body += struct.pack("<IIBBH", oril_b8, oril_bc, len(hooks), len(patches), 0)
+        for hi, hk in enumerate(hooks):
+            lib = _pack_lib_name(hk["lib"])
+            lib_off = int(hk["offset"], 0) if isinstance(hk["offset"], str) else int(hk["offset"])
+            orig = bytes.fromhex(hk["orig_hex"])
+            if not 1 <= len(orig) <= 16:
+                raise ValueError(f"target[{ti}].hooks[{hi}] orig_hex must be 1..16 bytes, got {len(orig)}")
+            handler_sym = hk["handler_sym"]
+            if handler_sym not in syms or not (syms[handler_sym] & 1):
+                raise ValueError(f"target[{ti}].hooks[{hi}] symbol {handler_sym!r} missing or not Thumb")
+            tmpl, fix = thumb_abs_template(lib_off, syms[handler_sym], len(orig))
+            body += struct.pack("<24sIBBH16s16s", lib, lib_off, len(orig), fix, 0,
+                                orig.ljust(16, b"\x00"), tmpl.ljust(16, b"\x00"))
+        for pi, wp in enumerate(patches):
+            sym_name = wp["symbol"]
+            if sym_name not in syms:
+                raise ValueError(f"target[{ti}].word_patches[{pi}] symbol {sym_name!r} missing")
+            code_off = syms[sym_name] & ~1
+            if (code_off % 4) != 0 or code_off + 4 > code_len:
+                raise ValueError(f"target[{ti}].word_patches[{pi}] offset {code_off:#x} invalid for code_len {code_len}")
+            lib = _pack_lib_name(wp.get("lib", "")) if wp.get("lib") else b"\x00" * 24
+            val = int(wp["value"], 0) if isinstance(wp["value"], str) else int(wp["value"])
+            body += struct.pack("<I24sI", code_off, lib, val)
     body += struct.pack("<I", fnv1a_32(bytes(body)))
     return bytes(body)
 
@@ -255,9 +320,13 @@ def main():
     ap.add_argument("--submenu-cfg", help="Thumb symbol called with reason=2 when an option changes while ON")
     ap.add_argument("--data-symbol", action="append", default=[],
                     help="symbol of an embedded data blob whose bytes are never relocated")
+    ap.add_argument("--targets-json", type=Path,
+                    help="JSON spec for TGT1 multi-target trailer (mutually exclusive with --hook)")
     a = ap.parse_args()
     if a.action and a.submenu_item:
         raise SystemExit("--action and --submenu-item cannot be combined")
+    if a.targets_json and a.hook:
+        raise SystemExit("--targets-json and --hook cannot be combined")
     elf = a.elf.read_bytes()
     _, code, syms = extract_elf_text(elf, expected_code_addr=0)
 
@@ -290,13 +359,20 @@ def main():
             parsed_items.append((lbl, int(def_s, 0), opt_s.split("|")))
         cfg_off = sym(a.submenu_cfg) if a.submenu_cfg else 0
         submenu_blob = pack_submenu_table(parsed_items, a.submenu_bss_off, a.bss, cfg_off)
+    targets_blob = b""
+    targets_count = 0
+    if a.targets_json:
+        tspec = json.loads(a.targets_json.read_text())
+        targets_count = len(tspec.get("targets") or [])
+        targets_blob = pack_targets_table(tspec, syms, len(code), a.bss)
     blob = (pack_smod_v2(a.name, code, sym(a.on) if a.on else 0, sym(a.off) if a.off else 0, a.bss, hooks,
                          flags=(FLAG_RELOC if table else 0) | (FLAG_AUTO_ON if a.auto_on else 0) |
-                         (FLAG_ACTION if a.action else 0) | (FLAG_SUBMENU if submenu_blob else 0))
-            + table + submenu_blob)
+                         (FLAG_ACTION if a.action else 0) | (FLAG_SUBMENU if submenu_blob else 0) |
+                         (FLAG_TARGETS if targets_blob else 0))
+            + table + submenu_blob + targets_blob)
     a.out.write_bytes(blob)
     info = {"name": a.name, "file": str(a.out), "code_bytes": len(code), "hooks": len(hooks),
-            "submenu_items": len(a.submenu_item), "size": len(blob),
+            "submenu_items": len(a.submenu_item), "targets": targets_count, "size": len(blob),
             "sha256": hashlib.sha256(blob).hexdigest()}
     if table:
         info.update(reloc_libs=libs, reloc_words=report)
