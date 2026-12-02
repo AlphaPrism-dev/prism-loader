@@ -1051,4 +1051,46 @@ texts = c_long.open_menu()
 check(long_folder in texts, f"long subfolder path >80 chars scanned ({texts})")
 check(len(c_long.cacheflushes) > 0, "ml_flush_all still issues cacheflush when sched_setaffinity fails")
 
+# Scenario 23: SMOD_SUBMENU_FLAG_RADIO | SMOD_SUBMENU_FLAG_AUTO_CLOSE flat radio list + toggle row
+# Build a minimal SMOD v2 mod using testmod's .text (on=1, off=1) with SMNU flags=3:
+#   chunk 0: 6 radio entries ["Off (Stock)", "Acros", "Classic Chrome", "Velvia", "ETERNA", "Portra 400"]
+#   chunk 1: 2 radio entries ["Gold 200", "Vision3 800T"]
+#   item 2 (tag=1 toggle): "Mode", opts=["PP8", "PP Off"]
+r_code = tcode
+r_hdr = struct.pack("<III32s6I", 0x444F4D53, 2, 32, b"RadioLook".ljust(32, b"\0"),
+                    len(r_code), fnv1a_32(r_code), 16, 1, 1, 0)
+def pack_smnu_item(opts, default_val=0, tag=0, label=""):
+    buf = bytearray(struct.pack("<BBBB24s", len(opts), default_val, tag, 0, label.encode()[:23].ljust(24, b"\0")))
+    for k in range(6):
+        s = opts[k].encode()[:17] if k < len(opts) else b""
+        buf += s.ljust(18, b"\0")
+    return bytes(buf)
+r_smnu = bytearray(struct.pack("<IBBH I", 0x554e4d53, 3, 0, 3, 0))
+r_smnu += pack_smnu_item(["Off (Stock)", "Acros", "Classic Chrome", "Velvia", "ETERNA", "Portra 400"], 1, 0)
+r_smnu += pack_smnu_item(["Gold 200", "Vision3 800T"], 0, 0)
+r_smnu += pack_smnu_item(["PP8", "PP Off"], 0, 1, "Mode")
+r_smnu += struct.pack("<I", fnv1a_32(bytes(r_smnu)))
+c_rad = EventCamera({"/tmp_bt/mlv2/core.bin": core_bin, "/tmp_bt/mods/RadioLook.mod": r_hdr + r_code + bytes(r_smnu),
+                     "/proc/self/maps": ref_maps})
+t_top = c_rad.open_menu()
+check("RadioLook" in t_top and "OFF >" in t_top, f"radio mod starts OFF > ({t_top})")
+c_rad.texts.clear()
+c_rad.press(0)  # open submenu: page 1 shows < Back, Off (Stock), Acros, Classic Chrome, Velvia, ETERNA
+t_sub = [t for off, t in c_rad.texts if off != 0x5470]
+check("Acros" in t_sub and "Off (Stock)" in t_sub, f"radio submenu shows flat items ({t_sub})")
+c_rad.texts.clear(); c_rad.events.clear()
+c_rad.press(2)  # select Acros (radio idx 1) -> enables mod, marks Acros ON, logs radio_close 1
+t_pick = [t for off, t in c_rad.texts if off != 0x5470]
+check("Acros" in t_pick and "ON" in t_pick, f"1-tap Acros shows ON ({t_pick})")
+check(any("radio_close 00000001" in l for l in c_rad.log), f"auto-close logged radio_close 1 ({c_rad.log})")
+c_rad.texts.clear()
+c_rad.press(0)  # < Back -> top Mods tab shows active look name "Acros"
+t_back = [t for off, t in c_rad.texts if off != 0x5470]
+check("Acros" in t_back and "OFF >" not in t_back, f"top Mods row shows active look Acros ({t_back})")
+c_rad.press(0)  # re-enter submenu
+c_rad.texts.clear()
+c_rad.press(1)  # tap Off (Stock) -> disables mod, marks Off (Stock) ON
+t_off = [t for off, t in c_rad.texts if off != 0x5470]
+check("Off (Stock)" in t_off and "ON" in t_off, f"Off (Stock) shows ON when disabled ({t_off})")
+
 print("ALL SCENARIOS PASSED")

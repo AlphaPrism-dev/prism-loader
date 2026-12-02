@@ -62,7 +62,7 @@ typedef struct {
     uint32_t on_off, off_off;
     uint32_t data_off;     /* file offset of the code bytes */
     Hook     hooks[SMOD_MAX_HOOKS];
-    uint8_t  sub_count, sub_bss_off, sub_pad[2];
+    uint8_t  sub_count, sub_bss_off, sub_flags, sub_radio_count;
     uint8_t  sub_vals[SMOD_SUBMENU_MAX_ITEMS];
     uint32_t sub_cfg_off;
     SmodSubmenuItem sub_items[SMOD_SUBMENU_MAX_ITEMS];
@@ -394,7 +394,7 @@ static int submenu_parse(int fd, Mod *m) {
     SmodSubmenuHeader sh;
     if (ml_read(fd, &sh, sizeof(sh)) != (int)sizeof(sh) || sh.magic != SMOD_SUBMENU_MAGIC) return 0;
     if (!sh.item_count || sh.item_count > SMOD_SUBMENU_MAX_ITEMS) return 0;
-    if ((uint32_t)sh.bss_cfg_off + (uint32_t)sh.item_count > m->extra_size) return 0;
+    if (sh.flags & (uint16_t)~(SMOD_SUBMENU_FLAG_RADIO | SMOD_SUBMENU_FLAG_AUTO_CLOSE)) return 0;
     if (sh.cfg_call_off && (!(sh.cfg_call_off & 1u) || sh.cfg_call_off >= m->code_size)) return 0;
     uint32_t bytes = (uint32_t)sh.item_count * (uint32_t)sizeof(SmodSubmenuItem);
     if (ml_read(fd, m->sub_items, bytes) != (int)bytes) return 0;
@@ -402,6 +402,45 @@ static int submenu_parse(int fd, Mod *m) {
     h = ml_fnv1a_more(h, (const uint8_t *)m->sub_items, bytes);
     uint32_t want = 0;
     if (ml_read(fd, &want, 4) != 4 || want != h) return 0;
+
+    if (sh.flags & SMOD_SUBMENU_FLAG_RADIO) {
+        uint32_t radio_count = 0u, toggle_count = 0u;
+        int seen_toggle = 0;
+        for (uint32_t i = 0; i < sh.item_count; i++) {
+            SmodSubmenuItem *it = &m->sub_items[i];
+            it->label[23] = 0;
+            for (uint32_t k = 0; k < SMOD_SUBMENU_MAX_OPTS; k++) it->opts[k][17] = 0;
+            if (it->reserved[0] == SMOD_SUBMENU_ITEM_TOGGLE) {
+                seen_toggle = 1;
+                if (it->opt_count < 2u || it->opt_count > SMOD_SUBMENU_MAX_OPTS || it->default_val >= it->opt_count)
+                    return 0;
+                toggle_count++;
+            } else if (it->reserved[0] == 0u) {
+                if (seen_toggle || it->opt_count < 1u || it->opt_count > SMOD_SUBMENU_MAX_OPTS)
+                    return 0;
+                radio_count += it->opt_count;
+            } else {
+                return 0;
+            }
+        }
+        if (radio_count < 2u || 1u + radio_count + toggle_count > MAX_MODS) return 0;
+        if (1u + toggle_count > SMOD_SUBMENU_MAX_ITEMS) return 0;
+        if ((uint32_t)sh.bss_cfg_off + 1u + toggle_count > m->extra_size) return 0;
+        m->sub_vals[0] = m->sub_items[0].default_val < radio_count ? m->sub_items[0].default_val : 0u;
+        uint32_t ti = 0u;
+        for (uint32_t i = 0; i < sh.item_count; i++) {
+            if (m->sub_items[i].reserved[0] == SMOD_SUBMENU_ITEM_TOGGLE)
+                m->sub_vals[1u + ti++] = m->sub_items[i].default_val;
+        }
+        m->sub_count = sh.item_count;
+        m->sub_bss_off = sh.bss_cfg_off;
+        m->sub_flags = (uint8_t)sh.flags;
+        m->sub_radio_count = (uint8_t)radio_count;
+        m->sub_cfg_off = sh.cfg_call_off;
+        return 1;
+    }
+
+    if ((uint32_t)sh.bss_cfg_off + (uint32_t)sh.item_count > m->extra_size) return 0;
     for (uint32_t i = 0; i < sh.item_count; i++) {
         SmodSubmenuItem *it = &m->sub_items[i];
         if (it->opt_count < 2u || it->opt_count > SMOD_SUBMENU_MAX_OPTS || it->default_val >= it->opt_count)
@@ -412,6 +451,8 @@ static int submenu_parse(int fd, Mod *m) {
     }
     m->sub_count = sh.item_count;
     m->sub_bss_off = sh.bss_cfg_off;
+    m->sub_flags = 0u;
+    m->sub_radio_count = 0u;
     m->sub_cfg_off = sh.cfg_call_off;
     return 1;
 }
@@ -733,6 +774,8 @@ static void scan_mods_in(Ctx *c, const char *dir, const char *folder) {
 static void scan_dir(Ctx *c, const char *dir) { scan_mods_in(c, dir, 0); }
 
 /* Rescan every folder and merge: enabled mods always stay; disabled ones follow the files. */
+static void preserve_sub_vals(const Mod *old, Mod *nm);
+
 static void rescan(Ctx *c) {
     /* Folders in priority order, NUL-separated (built at run time; no pointer table). */
     const char *dirs = "/mnt/mmca1/mods\0/media/mmca1/mods\0/mnt/sd/mods\0/tmp_bt/mods\0";
@@ -775,11 +818,7 @@ static void rescan(Ctx *c) {
             if (old->enabled || ml_strcmp(old->path, nm->path)) continue;
             if (old->fnv == nm->fnv) {
                 nm->invalid |= old->invalid;   /* unchanged .text keeps prior ERR, never clears new trailer ERR */
-                if (nm->sub_count && old->sub_count == nm->sub_count) {
-                    for (uint32_t k = 0; k < nm->sub_count; k++)
-                        if (old->sub_vals[k] < nm->sub_items[k].opt_count)
-                            nm->sub_vals[k] = old->sub_vals[k];
-                }
+                preserve_sub_vals(old, nm);
             }
             if (old->kind == KIND_V2 && nm->kind == KIND_V2 && old->addr &&
                 old->map_size >= nm->code_size + nm->extra_size) {
@@ -803,6 +842,55 @@ static void rescan(Ctx *c) {
 static int is_action(const Mod *m) { return m->kind == KIND_V2 && (m->flags & SMOD_V2_FLAG_ACTION); }
 static int has_submenu(const Mod *m) {
     return m->kind == KIND_V2 && (m->flags & SMOD_V2_FLAG_SUBMENU) && m->sub_count > 0u;
+}
+static int is_radio_submenu(const Mod *m) {
+    return has_submenu(m) && (m->sub_flags & SMOD_SUBMENU_FLAG_RADIO) && m->sub_radio_count >= 2u;
+}
+static uint32_t radio_toggle_count(const Mod *m) {
+    uint32_t n = 0u;
+    for (uint32_t i = 0; i < m->sub_count; i++)
+        if (m->sub_items[i].reserved[0] == SMOD_SUBMENU_ITEM_TOGGLE) n++;
+    return n;
+}
+static uint32_t sub_cfg_len(const Mod *m) {
+    return is_radio_submenu(m) ? (1u + radio_toggle_count(m)) : (uint32_t)m->sub_count;
+}
+static const char *radio_opt_name(const Mod *m, uint32_t r) {
+    for (uint32_t i = 0; i < m->sub_count; i++) {
+        const SmodSubmenuItem *it = &m->sub_items[i];
+        if (it->reserved[0] != 0u) continue;
+        if (r < it->opt_count) return it->opts[r];
+        r -= it->opt_count;
+    }
+    return "";
+}
+static const SmodSubmenuItem *radio_toggle_item(const Mod *m, uint32_t t) {
+    uint32_t seen = 0u;
+    for (uint32_t i = 0; i < m->sub_count; i++) {
+        if (m->sub_items[i].reserved[0] != SMOD_SUBMENU_ITEM_TOGGLE) continue;
+        if (seen == t) return &m->sub_items[i];
+        seen++;
+    }
+    return 0;
+}
+static void preserve_sub_vals(const Mod *old, Mod *nm) {
+    if (!nm->sub_count) return;
+    if (is_radio_submenu(nm)) {
+        if (!is_radio_submenu(old)) return;
+        if (old->sub_vals[0] < nm->sub_radio_count) nm->sub_vals[0] = old->sub_vals[0];
+        uint32_t tc = radio_toggle_count(nm);
+        if (tc == radio_toggle_count(old)) {
+            for (uint32_t t = 0; t < tc; t++) {
+                const SmodSubmenuItem *it = radio_toggle_item(nm, t);
+                if (it && old->sub_vals[1u + t] < it->opt_count) nm->sub_vals[1u + t] = old->sub_vals[1u + t];
+            }
+        }
+        return;
+    }
+    if (!is_radio_submenu(old) && old->sub_count == nm->sub_count) {
+        for (uint32_t k = 0; k < nm->sub_count; k++)
+            if (old->sub_vals[k] < nm->sub_items[k].opt_count) nm->sub_vals[k] = old->sub_vals[k];
+    }
 }
 
 /* ---------------- menu tree ---------------- */
@@ -836,7 +924,10 @@ static void rebuild_view(Ctx *c) {
 static void build_tree(Ctx *c) {
     uint32_t n_items;
     if (c->sub_mod >= 0 && (uint32_t)c->sub_mod < c->mod_count && has_submenu(&c->mods[c->sub_mod])) {
-        n_items = 2u + (uint32_t)c->mods[c->sub_mod].sub_count;
+        const Mod *sm = &c->mods[c->sub_mod];
+        n_items = is_radio_submenu(sm)
+            ? (1u + (uint32_t)sm->sub_radio_count + radio_toggle_count(sm))
+            : (2u + (uint32_t)sm->sub_count);
     } else {
         c->sub_mod = -1;
         n_items = c->view_count ? c->view_count : 1u;
@@ -976,6 +1067,14 @@ static const char *state_text(const Mod *m) {
 }
 
 static const char *state_text_top(const Mod *m) {
+    if (is_radio_submenu(m) && !m->invalid && (!m->enabled || m->present)) {
+        if (m->enabled) {
+            const char *cur = radio_opt_name(m, m->sub_vals[0]);
+            if (cur[0]) return cur;
+            return m->stale ? "ON* >" : "ON >";
+        }
+        return "OFF >";
+    }
     if (has_submenu(m) && !m->invalid && (!m->enabled || m->present)) {
         if (m->enabled) return m->stale ? "ON* >" : "ON >";
         return "OFF >";
@@ -1083,6 +1182,39 @@ static void refresh_rows(Ctx *c, uint32_t menu, int clear_unused) {
     uint32_t base = (page - 1u) * 6u;
     if (c->sub_mod >= 0 && (uint32_t)c->sub_mod < c->mod_count && has_submenu(&c->mods[c->sub_mod])) {
         const Mod *m = &c->mods[c->sub_mod];
+        if (is_radio_submenu(m)) {
+            uint32_t tc = radio_toggle_count(m);
+            uint32_t total = 1u + (uint32_t)m->sub_radio_count + tc;
+            set_text((void *)(menu + MLV2_MENU_TITLE), m->name);
+            for (uint32_t r = 0; r < 6u; r++) {
+                uint32_t btn = menu + MLV2_MENU_ROWS + r * MLV2_MENU_ROW_STRIDE, idx = base + r;
+                if (idx < total) {
+                    if (idx == 0u) {
+                        set_text((void *)(btn + MLV2_ROW_LABEL), "< Back");
+                        set_text((void *)(btn + MLV2_ROW_VALUE), "");
+                    } else if (idx <= (uint32_t)m->sub_radio_count) {
+                        uint32_t ri = idx - 1u;
+                        const char *val = (ri == 0u)
+                            ? (!m->enabled ? "ON" : "")
+                            : ((m->enabled && m->sub_vals[0] == ri) ? (m->stale ? "ON*" : "ON") : "");
+                        set_text((void *)(btn + MLV2_ROW_LABEL), radio_opt_name(m, ri));
+                        set_text((void *)(btn + MLV2_ROW_VALUE), val);
+                    } else {
+                        uint32_t t = idx - 1u - (uint32_t)m->sub_radio_count;
+                        const SmodSubmenuItem *it = radio_toggle_item(m, t);
+                        if (it) {
+                            uint8_t v = m->sub_vals[1u + t] < it->opt_count ? m->sub_vals[1u + t] : 0u;
+                            set_text((void *)(btn + MLV2_ROW_LABEL), it->label);
+                            set_text((void *)(btn + MLV2_ROW_VALUE), it->opts[v]);
+                        }
+                    }
+                } else if (clear_unused) {
+                    set_text((void *)(btn + MLV2_ROW_LABEL), "");
+                    set_text((void *)(btn + MLV2_ROW_VALUE), "");
+                }
+            }
+            return;
+        }
         uint32_t total = 2u + (uint32_t)m->sub_count;
         set_text((void *)(menu + MLV2_MENU_TITLE), m->name);
         for (uint32_t r = 0; r < 6u; r++) {
@@ -1279,10 +1411,11 @@ fail:
 }
 
 static void sync_sub_config(const Mod *m) {
-    if (m->kind != KIND_V2 || !m->sub_count || !m->addr) return;
+    uint32_t n = sub_cfg_len(m);
+    if (m->kind != KIND_V2 || !n || !m->addr) return;
     uint8_t *dst = (uint8_t *)(m->addr + m->code_size + m->sub_bss_off);
-    for (uint32_t i = 0; i < m->sub_count; i++) dst[i] = m->sub_vals[i];
-    ml_flush_all((uint32_t)dst, (uint32_t)dst + m->sub_count);
+    for (uint32_t i = 0; i < n; i++) dst[i] = m->sub_vals[i];
+    ml_flush_all((uint32_t)dst, (uint32_t)dst + n);
 }
 
 /* Apply the hooks of a mod whose code is loaded and verified, then run its on() entry.
@@ -1407,10 +1540,7 @@ static void reload_mod(Ctx *c, const char *name) {
         return;
     }
     ml_memcpy(n->folder, m->folder, sizeof(n->folder));
-    if (n->sub_count && m->sub_count == n->sub_count) {
-        for (uint32_t k = 0; k < n->sub_count; k++)
-            if (m->sub_vals[k] < n->sub_items[k].opt_count) n->sub_vals[k] = m->sub_vals[k];
-    }
+    preserve_sub_vals(m, n);
     ml_memcpy(m, n, sizeof(Mod));
     if (!targets_original(m)) {
         if (m->addr) { ml_munmap(m->addr, m->map_size); m->addr = 0; m->map_size = 0; }
@@ -1474,6 +1604,59 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
     if (c->sub_mod >= 0 && (uint32_t)c->sub_mod < c->mod_count && has_submenu(&c->mods[c->sub_mod])) {
         uint32_t mi = (uint32_t)c->sub_mod;
         Mod *m = &c->mods[mi];
+        if (is_radio_submenu(m)) {
+            if (idx == 0u) {
+                uint32_t focus_idx = 0u;
+                for (uint32_t k = 0; k < c->view_count; k++)
+                    if (c->view_map[k] == (int16_t)mi) { focus_idx = k; break; }
+                menu_switch_view(c, menu, -1, focus_idx);
+                return 0;
+            }
+            if (idx == 1u) {
+                if (m->enabled) toggle(m);
+                m->sub_vals[0] = 0u;
+                refresh_rows(c, menu, 0);
+                if (m->sub_flags & SMOD_SUBMENU_FLAG_AUTO_CLOSE)
+                    ml_log(post_menu_key(c) ? "radio_close" : "radio_close_unavail", 0u);
+                return 0;
+            }
+            if (idx <= (uint32_t)m->sub_radio_count) {
+                uint32_t r = idx - 1u;
+                m->sub_vals[0] = (uint8_t)r;
+                if (!m->enabled) {
+                    if (m->folder[0]) {
+                        for (uint32_t i = 0; i < c->mod_count; i++)
+                            if (&c->mods[i] != m && c->mods[i].enabled && !ml_strcmp(c->mods[i].folder, m->folder))
+                                toggle(&c->mods[i]);
+                    }
+                    toggle(m);
+                } else if (m->kind == KIND_V2 && m->addr) {
+                    sync_sub_config(m);
+                    if (m->sub_cfg_off) call_entry(m->addr + m->sub_cfg_off, 2);
+                    ml_log("mod_cfg", r);
+                }
+                refresh_rows(c, menu, 0);
+                if ((m->sub_flags & SMOD_SUBMENU_FLAG_AUTO_CLOSE) && m->enabled)
+                    ml_log(post_menu_key(c) ? "radio_close" : "radio_close_unavail", r);
+                return 0;
+            }
+            uint32_t t = idx - 1u - (uint32_t)m->sub_radio_count;
+            const SmodSubmenuItem *it = radio_toggle_item(m, t);
+            if (it) {
+                uint8_t nxt = (uint8_t)(m->sub_vals[1u + t] + 1u);
+                if (nxt >= it->opt_count) nxt = 0u;
+                m->sub_vals[1u + t] = nxt;
+                if (m->enabled && m->kind == KIND_V2 && m->addr) {
+                    sync_sub_config(m);
+                    if (m->sub_cfg_off) call_entry(m->addr + m->sub_cfg_off, 2);
+                    ml_log("mod_cfg", ((1u + t) << 8) | nxt);
+                }
+                uint32_t row = idx >= 12u ? idx - 12u : (idx >= 6u ? idx - 6u : idx);
+                ((set_text_t)VIEW(MLV2_SET_TEXT))(
+                    (void *)(menu + MLV2_MENU_ROWS + row * MLV2_MENU_ROW_STRIDE + MLV2_ROW_VALUE), it->opts[nxt]);
+            }
+            return 0;
+        }
         if (idx == 0u) {
             uint32_t focus_idx = 0u;
             for (uint32_t k = 0; k < c->view_count; k++)
@@ -1519,7 +1702,12 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
     }
     Mod *m = &c->mods[v];
     if (has_submenu(m) && !m->invalid) {
-        menu_switch_view(c, menu, (int32_t)v, 1u);
+        uint32_t focus = 1u;
+        if (is_radio_submenu(m)) {
+            focus = (m->enabled && m->sub_vals[0] > 0u && m->sub_vals[0] < m->sub_radio_count)
+                ? (1u + (uint32_t)m->sub_vals[0]) : 2u;
+        }
+        menu_switch_view(c, menu, (int32_t)v, focus);
         return 0;
     }
     if (!m->enabled && m->folder[0]) {
