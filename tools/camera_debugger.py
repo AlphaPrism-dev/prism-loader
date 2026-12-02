@@ -458,11 +458,14 @@ def sony_ptp_devices(driver):
 def request_msc_switch():
     """Send Sony PTP 0x9282 (SonyReqReconnect arg 0): camera -> mass storage."""
     _ensure_pmca_path()
-    from pmca.commands.usb import importDriver
     from pmca.usb.sony import SonyMtpExtCmdDevice
     attempts = []
-    with importDriver(None) as driver:
-        for device, driver_handle in sony_ptp_devices(driver):
+
+    def _switch(driver):
+        found = list(sony_ptp_devices(driver))
+        if not found:
+            return []
+        for device, driver_handle in found:
             entry = {'idVendor': device.idVendor, 'idProduct': device.idProduct}
             try:
                 SonyMtpExtCmdDevice(driver_handle).switchToMsc()
@@ -471,6 +474,10 @@ def request_msc_switch():
                 entry['sent'] = False
                 entry['error'] = f'{type(exc).__name__}: {exc}'
             attempts.append(entry)
+        return attempts
+
+    with pmca_device_with_fallback(_switch):
+        pass
     return attempts
 
 

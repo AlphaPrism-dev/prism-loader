@@ -1007,26 +1007,57 @@ static const char *state_text_top(const Mod *m) {
 #define REF_EV_CTOR      (REF_LIBOBJ_BASE + 0x008629ddu)
 #define REF_EVMGR_PUSH   (REF_LIBOBJ_BASE + 0x00863f89u)
 #else
-#define REF_EVMGR_SLOT   0x07089984u
-#define REF_OP_NEW       0x05e15974u
-#define REF_EV_CTOR      0x05e14e20u
-#define REF_EVMGR_PUSH   0x05e18d5du
+#define REF_EVMGR_SLOT       0x07089984u
+#define REF_OP_NEW           0x05e15974u
+#define REF_EV_CTOR          0x05e14e20u
+#define REF_EVMGR_PUSH       0x05e18d5du
+/* ILCE-6400 2.00 retail 8.2.5.7 (oril_b8 == 0x644d3380, libObj.so 60ffd2b0...):
+ * g_pEvtMgr .bss, _Znwj ARM PLT, Event::Event Thumb, EventManager::push Thumb. */
+#define REF_EVMGR_DIRECT_8257 (REF_LIBOBJ_BASE + 0x1424d70u)
+#define REF_OP_NEW_8257       (REF_LIBOBJ_BASE + 0x000fd974u)
+#define REF_EV_CTOR_8257      (REF_LIBOBJ_BASE + 0x00840fedu)
+#define REF_EVMGR_PUSH_8257   (REF_LIBOBJ_BASE + 0x00842599u)
+#define ORIL_B8_A6400_8260    0x644f1000u
+#define ORIL_B8_A6400_8257    0x644d3380u
 #endif
 #define KEY_MENU_EVENT   0x15010102u
-static int post_menu_key(void) {
+static int post_menu_key(Ctx *c) {
     if (!core_libobj_ok) return 0;
     uint32_t b = core_libobj_bias;
+    uint32_t mgr = 0u;
+    uint32_t op_new = REF_OP_NEW;
+    uint32_t ev_ctor = REF_EV_CTOR;
+    uint32_t evmgr_push = REF_EVMGR_PUSH;
 #if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3)
-    uint32_t mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT + b);
-#else
+    (void)c;
+    mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT + b);
+#elif defined(MLV2_TARGET_ILCE6400A)
+    (void)c;
     uint32_t slot = *(volatile uint32_t *)(REF_EVMGR_SLOT + b);
-    uint32_t mgr = slot ? *(volatile uint32_t *)slot : 0u;
+    mgr = slot ? *(volatile uint32_t *)slot : 0u;
+#else
+    if (read_oril_id(c)) {
+        if (c->oril_b8 == ORIL_B8_A6400_8257) {
+            mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT_8257 + b);
+            op_new = REF_OP_NEW_8257;
+            ev_ctor = REF_EV_CTOR_8257;
+            evmgr_push = REF_EVMGR_PUSH_8257;
+        } else if (c->oril_b8 == ORIL_B8_A6400_8260) {
+            uint32_t slot = *(volatile uint32_t *)(REF_EVMGR_SLOT + b);
+            mgr = slot ? *(volatile uint32_t *)slot : 0u;
+        } else {
+            return 0;
+        }
+    } else {
+        uint32_t slot = *(volatile uint32_t *)(REF_EVMGR_SLOT + b);
+        mgr = slot ? *(volatile uint32_t *)slot : 0u;
+    }
 #endif
     if (!mgr) return 0;
-    void *ev = ((void *(*)(uint32_t))(REF_OP_NEW + b))(16u);
+    void *ev = ((void *(*)(uint32_t))(op_new + b))(16u);
     if (!ev) return 0;
-    ((void (*)(void *, uint32_t, uint8_t, uint8_t))(REF_EV_CTOR + b))(ev, KEY_MENU_EVENT, 4u, 1u);
-    ((void (*)(uint32_t, void *, uint32_t))(REF_EVMGR_PUSH + b))(mgr, ev, 1u);
+    ((void (*)(void *, uint32_t, uint8_t, uint8_t))(ev_ctor + b))(ev, KEY_MENU_EVENT, 4u, 1u);
+    ((void (*)(uint32_t, void *, uint32_t))(evmgr_push + b))(mgr, ev, 1u);
     return 1;
 }
 
@@ -1486,11 +1517,11 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
     int was_on = m->enabled;
     if (is_action(m) && !m->off_off && was_on) {
         if (m->kind == KIND_V2 && m->on_off) call_entry(m->addr + m->on_off, 1);
-        ml_log(post_menu_key() ? "action_close" : "action_close_unavailable", m->addr);
+        ml_log(post_menu_key(c) ? "action_close" : "action_close_unavailable", m->addr);
     } else {
         toggle(m);
         if (is_action(m) && !was_on && m->enabled)
-            ml_log(post_menu_key() ? "action_close" : "action_close_unavailable", m->addr);
+            ml_log(post_menu_key(c) ? "action_close" : "action_close_unavailable", m->addr);
     }
     refresh_rows(c, menu, 0);
     return 0;
