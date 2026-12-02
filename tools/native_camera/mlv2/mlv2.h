@@ -30,6 +30,10 @@
 #define MLV2_REF_TESTCMD_BASE 0x05660000u
 #define MLV2_SET_TEXT_OFF     0x181c84u   /* GEN_Label::setTextDirect@plt (Thumb veneer) */
 #define MLV2_SET_MODE_OFF     0x188b7cu   /* ux::wgtsys::Widget::setMode@plt (Thumb veneer) */
+/* PAS_MenuListTab relayout(menu, arg): clears menu+0x186a8, re-lays out the list and calls the
+ * hooked refresh (+0x7fa718); open_item hook + 0xcc, as on the ILCE-6400 (+0x5ac044 / +0x5ac110).
+ * Without it a Focus Bracket submenu showed only "< Back" (E9209). */
+#define MLV2_MENU_REFRESH_OFF 0x7fada8u
 #define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xd9e550u)
 #define MLV2_REF_SHIM_ADDR    0x05662800u
 #elif defined(MLV2_TARGET_ILCE7M3)
@@ -110,7 +114,7 @@
 #define MLV2_MENU_TABBAR_ICON 0x97cu
 #endif
 /* Targets without a callable menu refresh redraw the Mods rows themselves. */
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C)
+#if defined(MLV2_TARGET_A6100)
 #define MLV2_NO_MENU_REFRESH  1
 #endif
 #define MLV2_SET_TEXT         (MLV2_VIEW_BASE + MLV2_SET_TEXT_OFF + 1u)
