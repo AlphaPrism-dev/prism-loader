@@ -411,15 +411,18 @@ int main(int argc, char **argv) {
     const unsigned char *rect_from = op == 1 ? orig_rect : patch_rect;
     uint32_t rect1_addr = V(RECT_TBL1_SLOT6), rect2_addr = V(RECT_TBL2_SLOT6);
     if (memcmp(cur_rect1, rect_from, 8) || memcmp(cur_rect2, rect_from, 8)) {
-        unsigned char pre1[48], pre2[48], fw_r1[8], fw_r2[8];
-        if (readmem(fd, V(RECT_TBL1_SLOT6_FW200) - 48u, pre1, 48) ||
-            readmem(fd, V(RECT_TBL1_SLOT6_FW200), fw_r1, 8) ||
-            readmem(fd, V(RECT_TBL2_SLOT6_FW200) - 48u, pre2, 48) ||
+        unsigned char fw_r1[8], fw_r2[8];
+        if (readmem(fd, V(RECT_TBL1_SLOT6_FW200), fw_r1, 8) ||
             readmem(fd, V(RECT_TBL2_SLOT6_FW200), fw_r2, 8)) { result = -11; goto done; }
-        if (memcmp(pre1, orig_rect_prefix, 48) || memcmp(pre2, orig_rect_prefix, 48) ||
-            memcmp(fw_r1, rect_from, 8) || memcmp(fw_r2, rect_from, 8)) { result = -14; goto done; }
+        if (memcmp(fw_r1, rect_from, 8) || memcmp(fw_r2, rect_from, 8)) { result = -14; goto done; }
         rect1_addr = V(RECT_TBL1_SLOT6_FW200);
         rect2_addr = V(RECT_TBL2_SLOT6_FW200);
+    }
+    {
+        unsigned char pre1[48], pre2[48];
+        if (readmem(fd, rect1_addr - 48u, pre1, 48) ||
+            readmem(fd, rect2_addr - 48u, pre2, 48)) { result = -11; goto done; }
+        if (memcmp(pre1, orig_rect_prefix, 48) || memcmp(pre2, orig_rect_prefix, 48)) { result = -14; goto done; }
     }
     if ((result = pcs_clear())) goto done;
 

@@ -9,31 +9,19 @@ from pathlib import Path
 from project_paths import PROJECT_ROOT
 
 
-def main(argv: list[str] | None = None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=Path, required=True)
-    parser.add_argument("--target", choices=("ilce_6400", "ilce_6400a"), default="ilce_6400")
-    parser.add_argument(
-        "--include-arrivederci",
-        action="store_true",
-        help="Explicitly bundle Arrivederci.mod into ILCE-6400A MLV2.TAR (color matrix persists in Backup.bin if powered off while ON).",
-    )
-    parser.add_argument(
-        "--mod",
-        type=Path,
-        action="append",
-        default=[],
-        help="Extra .mod file to include instead of the default MenuTouchFull+icon bundle",
-    )
-    parser.add_argument(
-        "--dir",
-        type=Path,
-        action="append",
-        default=[],
-        help="Extra directory (e.g. sabin, grain) to include at archive root",
-    )
-    args = parser.parse_args(argv)
-    build = args.build
+def build_mlv2_sd_package(
+    build: Path,
+    *,
+    target: str = "ilce_6400",
+    include_arrivederci: bool = False,
+    mods: list[Path] | None = None,
+    dirs: list[Path] | None = None,
+    card_out: Path | None = None,
+    script_out: Path | None = None,
+) -> dict[str, object]:
+    norm_target = "ilce_6100" if target == "a6100" else target
+    if norm_target not in ("ilce_6400", "ilce_6400a", "ilce_6100"):
+        raise ValueError(f"Unsupported SD package target: {target!r}")
 
     guard_path = build / "companion/mlv2_guard_compact.elf"
     if not guard_path.is_file():
@@ -43,22 +31,21 @@ def main(argv: list[str] | None = None):
         "mlv2.req": (build / "mlv2.req").read_bytes(),
         "core.bin": (build / "core.bin").read_bytes(),
     }
-    if args.mod or args.dir:
-        for mod_path in args.mod:
+    mod_list = list(mods or [])
+    dir_list = list(dirs or [])
+    if mod_list or dir_list:
+        for mod_path in mod_list:
             members[mod_path.name] = mod_path.read_bytes()
-        for dir_path in args.dir:
+        for dir_path in dir_list:
             for item in sorted(dir_path.iterdir()):
                 if item.is_file():
                     members[f"{dir_path.name}/{item.name}"] = item.read_bytes()
-    elif args.target == "ilce_6400a":
-        a6400a_dir = PROJECT_ROOT / "mods/ilce_6400a"
-        # UsbStreamingTest.mod is a QEMU-only diagnostic action and refuses on hardware.
-        # Arrivederci's color matrix can be persisted by Sony's shutdown Backup.bin if left ON at
-        # power-off, so it stays outside the automatic SD package unless --include-arrivederci is set.
+    elif norm_target in ("ilce_6400a", "ilce_6100"):
+        mod_dir = PROJECT_ROOT / ("mods/ilce_6400a" if norm_target == "ilce_6400a" else "mods/ilce_6100")
         excluded = {"UsbStreamingTest.mod"}
-        if not args.include_arrivederci:
+        if not include_arrivederci:
             excluded.add("Arrivederci.mod")
-        for mod_path in sorted(a6400a_dir.glob("*.mod"), key=lambda p: p.name):
+        for mod_path in sorted(mod_dir.glob("*.mod"), key=lambda p: p.name):
             if mod_path.name in excluded:
                 continue
             members[mod_path.name] = mod_path.read_bytes()
@@ -80,8 +67,6 @@ def main(argv: list[str] | None = None):
                 raise ValueError(f"Asset identity mismatch: {path}")
             members[member_name] = data
 
-    # Arrivederci's matrix can be persisted by Sony's backup. It stays outside
-    # the automatic package until a verified backup-safe implementation exists.
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w", format=tarfile.USTAR_FORMAT) as card:
         for name, data in members.items():
@@ -95,19 +80,67 @@ def main(argv: list[str] | None = None):
 
     sh_template = (
         "tools/native_camera/mlv2/sd_boot_ilce6400a.sh"
-        if args.target == "ilce_6400a"
+        if norm_target in ("ilce_6400a", "ilce_6100")
         else "tools/native_camera/mlv2/sd_boot.sh"
     )
     body = (PROJECT_ROOT / sh_template).read_text(encoding="ascii")
     header, body = body.split("\n", 1)
     digest = hashlib.sha256(payload).hexdigest()
-    (build / "card").mkdir(parents=True, exist_ok=True)
-    (build / "companion").mkdir(parents=True, exist_ok=True)
-    with (build / "card/MLV2.TAR").open("wb") as output:
+    script_text = f"{header}\nset -- {digest}\n{body}"
+
+    dest_tar = card_out if card_out is not None else (build / "card/MLV2.TAR")
+    dest_sh = script_out if script_out is not None else (build / "companion/mlv2_sd_boot.sh")
+    dest_tar.parent.mkdir(parents=True, exist_ok=True)
+    dest_sh.parent.mkdir(parents=True, exist_ok=True)
+    with dest_tar.open("wb") as output:
         output.write(payload)
-    with (build / "companion/mlv2_sd_boot.sh").open("w", encoding="ascii", newline="\n") as output:
-        output.write(f"{header}\nset -- {digest}\n{body}")
-    print(f"Packaged MLV2.TAR ({len(payload)} B, sha256={digest[:12]}...) with {len(members)} entries")
+    with dest_sh.open("w", encoding="ascii", newline="\n") as output:
+        output.write(script_text)
+
+    return {
+        "tar_path": str(dest_tar),
+        "script_path": str(dest_sh),
+        "tar_bytes": len(payload),
+        "tar_sha256": digest,
+        "members": list(members.keys()),
+    }
+
+
+def main(argv: list[str] | None = None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", type=Path, required=True)
+    parser.add_argument("--target", choices=("ilce_6400", "ilce_6400a", "ilce_6100", "a6100"), default="ilce_6400")
+    parser.add_argument(
+        "--include-arrivederci",
+        action="store_true",
+        help="Explicitly bundle Arrivederci.mod into MLV2.TAR (color matrix persists in Backup.bin if powered off while ON).",
+    )
+    parser.add_argument(
+        "--mod",
+        type=Path,
+        action="append",
+        default=[],
+        help="Extra .mod file to include instead of the default target bundle",
+    )
+    parser.add_argument(
+        "--dir",
+        type=Path,
+        action="append",
+        default=[],
+        help="Extra directory (e.g. sabin, grain) to include at archive root",
+    )
+    args = parser.parse_args(argv)
+    res = build_mlv2_sd_package(
+        args.build,
+        target=args.target,
+        include_arrivederci=args.include_arrivederci,
+        mods=args.mod,
+        dirs=args.dir,
+    )
+    print(
+        f"Packaged MLV2.TAR ({res['tar_bytes']} B, sha256={str(res['tar_sha256'])[:12]}...) "
+        f"with {len(res['members'])} entries"
+    )
 
 
 if __name__ == "__main__":
