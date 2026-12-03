@@ -1136,18 +1136,18 @@ static const char *state_text_top(const Mod *m) {
 static int post_menu_key(Ctx *c) {
     if (!core_libobj_ok) return 0;
     uint32_t b = core_libobj_bias;
-    uint32_t mgr = 0u;
     uint32_t op_new = REF_OP_NEW;
     uint32_t ev_ctor = REF_EV_CTOR;
     uint32_t evmgr_push = REF_EVMGR_PUSH;
 #if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3) || defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10)
     (void)c;
-    mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT + b);
+    uint32_t mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT + b);
 #elif defined(MLV2_TARGET_ILCE6400A)
     (void)c;
     uint32_t slot = *(volatile uint32_t *)(REF_EVMGR_SLOT + b);
-    mgr = slot ? *(volatile uint32_t *)slot : 0u;
+    uint32_t mgr = slot ? *(volatile uint32_t *)slot : 0u;
 #else
+    uint32_t mgr = 0u;
     if (read_oril_id(c)) {
         if (c->oril_b8 == ORIL_B8_A6400_8257) {
             mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT_8257 + b);
