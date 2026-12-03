@@ -68,12 +68,23 @@ static inline int ml_affinity(int nr, uint32_t *mask) { /* 241 set, 242 get; cal
     return ml_sc3(nr, 0, 4, (int)mask);
 }
 
-/* cacheflush maintains only the calling CPU on this kernel (4x Cortex-A5, 3.0.27); flush on each. */
+/* cacheflush maintains only the calling CPU on this kernel (4x Cortex-A5, 3.0.27); flush on each
+ * CPU that Linux tasks run on. On the ILCE-7C (exec.coremode=1) CPUs 2 and 3 are held by the
+ * camera core's kernel threads: a UI thread pinned there is not scheduled again, so the menu
+ * and the whole UI stop the moment the shim loads core.bin (E9209). Only CPUs 0-1 there. */
+#ifndef MLV2_FLUSH_CPU_MASK
+#ifdef MLV2_TARGET_A7C
+#define MLV2_FLUSH_CPU_MASK 0x3u
+#else
+#define MLV2_FLUSH_CPU_MASK 0xfu
+#endif
+#endif
 static inline void ml_flush_all(uint32_t beg, uint32_t end) {
     uint32_t old = 0, mask;
     int flushed = 0;
     ml_affinity(242, &old);
     for (uint32_t cpu = 0; cpu < 4u; cpu++) {
+        if (!(MLV2_FLUSH_CPU_MASK & (1u << cpu))) continue;
         mask = 1u << cpu;
         if (ml_affinity(241, &mask) == 0) {
             ml_cacheflush(beg, end);
