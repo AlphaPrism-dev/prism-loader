@@ -810,8 +810,7 @@ static void rescan(Ctx *c) {
         int known = 0;
         for (uint32_t i = 0; i < c->mod_count; i++)
             if (!ml_strcmp(c->mods[i].path, nm->path)) known = 1;
-        if (!known && nm->kind == KIND_V2 && (nm->flags & SMOD_V2_FLAG_AUTO_ON) &&
-            !(nm->flags & SMOD_V2_FLAG_ACTION) && !nm->invalid)
+        if (!known && nm->kind == KIND_V2 && (nm->flags & SMOD_V2_FLAG_AUTO_ON) && !nm->invalid)
             nm->present = 3;              /* first appearance of an auto-on mod: switched ON below */
         for (uint32_t i = 0; i < c->mod_count; i++) {
             Mod *old = &c->mods[i];
@@ -982,6 +981,7 @@ static void build_tree(Ctx *c) {
 }
 
 static void toggle(Mod *m);
+static void toggle_arg(Mod *m, int on_arg);
 static int process_reload(Ctx *c);
 
 static int sd_disabled(Ctx *c) {
@@ -1032,7 +1032,7 @@ static uint32_t core_before_set_root(uint32_t menu, uint32_t root_addr) {
         if (m->present != 3) continue;
         m->present = 1;
         if (!m->enabled && !m->invalid) {
-            toggle(m);
+            toggle_arg(m, is_action(m) ? 2 : 1);
             ml_log("auto_on", m->enabled ? m->addr : 0u);
         }
     }
@@ -1420,7 +1420,7 @@ static void sync_sub_config(const Mod *m) {
 
 /* Apply the hooks of a mod whose code is loaded and verified, then run its on() entry.
  * The caller has checked that every target still holds its original bytes. */
-static void enable_loaded(Mod *m) {
+static void enable_loaded_arg(Mod *m, int on_arg) {
     sync_sub_config(m);
     if (m->kind == KIND_V2 && m->has_target && m->tgt_bss_off != SMOD_TARGET_NO_BSS && m->addr) {
         uint32_t *idx_dst = (uint32_t *)(m->addr + m->code_size + m->tgt_bss_off);
@@ -1442,12 +1442,14 @@ static void enable_loaded(Mod *m) {
     }
     m->enabled = 1;
     m->off_called = 0;
-    if (m->kind == KIND_V2 && m->on_off) call_entry(m->addr + m->on_off, 1);
+    if (m->kind == KIND_V2 && m->on_off) call_entry(m->addr + m->on_off, on_arg);
     if (m->kind == KIND_V1 && (m->flags & SMOD_V1_FLAG_LIFECYCLE)) call_entry(m->addr, 1);
     ml_log("mod_on", m->addr);
 }
 
-static void toggle(Mod *m) {
+static void enable_loaded(Mod *m) { enable_loaded_arg(m, 1); }
+
+static void toggle_arg(Mod *m, int on_arg) {
     if (!m->enabled) {
         if (m->invalid) return;
         if (m->stale) { m->invalid = 1; return; }
@@ -1459,7 +1461,7 @@ static void toggle(Mod *m) {
             }
         int rc = load_code(m);
         if (rc) { ml_log("tgl_err", (uint32_t)rc); if (rc != 3) m->invalid = 1; return; }
-        enable_loaded(m);
+        enable_loaded_arg(m, on_arg);
     } else {
         if (!m->off_called) {
             if (m->kind == KIND_V2 && m->off_off) call_entry(m->addr + m->off_off, 0);
@@ -1476,6 +1478,8 @@ static void toggle(Mod *m) {
         ml_log("mod_off", m->addr);
     }
 }
+
+static void toggle(Mod *m) { toggle_arg(m, 1); }
 
 
 /* ---------------- reload ---------------- */

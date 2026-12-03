@@ -1093,4 +1093,20 @@ c_rad.press(1)  # tap Off (Stock) -> disables mod, marks Off (Stock) ON
 t_off = [t for off, t in c_rad.texts if off != 0x5470]
 check("Off (Stock)" in t_off and "ON" in t_off, f"Off (Stock) shows ON when disabled ({t_off})")
 
+# Scenario 25: SMOD_V2_FLAG_AUTO_ON | SMOD_V2_FLAG_ACTION auto-enables silently with on(2) and no MENU key,
+# while pressing it in the menu runs on(1) and posts KEY_MENU_EVENT.
+print("Scenario 25: AUTO_ON | ACTION silent auto-on(2) and interactive press on(1)")
+aa_hdr = struct.pack("<III32s6I", 0x444F4D53, 2, 0x18, b"AutoAction".ljust(32, b"\0"),
+                     len(r_code), fnv1a_32(r_code), 16, 1, 0, 0)
+c_aa = EventCamera({"/tmp_bt/mlv2/core.bin": core_bin, "/tmp_bt/mods/AutoAction.mod": aa_hdr + r_code,
+                    "/proc/self/maps": ref_maps})
+c_aa.open_menu()
+check(any(l.startswith("auto_on ") and not l.endswith("00000000\n") for l in c_aa.log),
+      f"AUTO_ON|ACTION auto-enabled on first open_menu ({c_aa.log})")
+check(not c_aa.events, f"silent auto-on must not post KEY_MENU_EVENT ({c_aa.events})")
+c_aa.press(0)
+check(any(l.startswith("action_close ") for l in c_aa.log) and
+      c_aa.events == [("ctor", ev_alloc, 0x15010102, 4, 1), ("push", ev_mgr_obj, ev_alloc, 1)],
+      f"pressing active AUTO_ON|ACTION runs on(1) and posts KEY_MENU_EVENT ({c_aa.log}, {c_aa.events})")
+
 print("ALL SCENARIOS PASSED")
