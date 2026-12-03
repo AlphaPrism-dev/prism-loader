@@ -14,12 +14,16 @@ SubmenuTest.mod, test_mod.elf). LIB_DIR: the 2.02 /usr/lib files (never committe
 WiFiSync package (SMOD v2 + RLC1 + SMNU); its on()/off() entries are reached but not run.
 """
 import hashlib
+import re
 import struct
 import sys
 from pathlib import Path
 
 import unicorn as uc
 from unicorn import arm_const as A
+
+# core_init logs the context version it was built with (core.c CTX_VERSION).
+CTX_VERSION = int(re.search(r'#define CTX_VERSION\s+(\d+)u', Path(__file__).with_name('core.c').read_text()).group(1))
 
 root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root))
@@ -353,7 +357,8 @@ check(r0 == 1 and cam.m.reg_read(A.UC_ARM_REG_SP) == ENTRY_SP and cam.m.reg_read
       'set_root returns through its own epilogue with callee-saved registers restored')
 check(cam.u32(cam.root + 8) == 7 and cam.u32(cam.u32(cam.root + 4) + 24) != 0, 'root has 7 children; tab 7 is the Mods node')
 log = cam.log()
-check('core_load' in log and 'core_init 00000004' in log, 'shim loaded core.bin and core_init ran (CTX 4)')
+check('core_load' in log and f'core_init {CTX_VERSION:08x}' in log,
+      f'shim loaded core.bin and core_init ran (CTX {CTX_VERSION})')
 check('tab_icon_tab6' in log, 'no ModsTabLook on 2.02: tab uses the 6th tab icon')
 check(cam.u32(VB + L.V1_ANCHOR['offset']) == 0x444F4D53 and cam.u32(VB + L.V1_ANCHOR['offset'] + 4) != 0,
       'fresh install wrote the anchor block at the end of .bss (+0xe4fb10)')
