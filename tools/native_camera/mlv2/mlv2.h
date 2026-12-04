@@ -209,7 +209,8 @@ typedef struct __attribute__((packed)) {
 /* flags bit 4: command item instead of an ON/OFF switch. The Mods row shows no ON/OFF value
  * (empty while idle, "Active" while running). Pressing an idle item switches it ON and, when ON
  * succeeded, posts the MENU key so the menu closes to the shooting screen. Pressing a running item
- * switches it OFF and keeps the menu open. Auto-on is ignored for command items. */
+ * switches it OFF and keeps the menu open. When combined with SMOD_V2_FLAG_AUTO_ON, first
+ * appearance switches the mod ON silently by calling on(2) without posting KEY_MENU_EVENT. */
 #define SMOD_V2_FLAG_ACTION   16u
 /* flags bit 5: a nested submenu table follows the code (and RLC1 if SMOD_V2_FLAG_RELOC is set):
  *   SmodSubmenuHeader (12 bytes): u32 "SMNU", u8 item_count, u8 bss_cfg_off, u16 reserved,
@@ -223,6 +224,9 @@ typedef struct __attribute__((packed)) {
 #define SMOD_SUBMENU_MAGIC        0x554e4d53u   /* "SMNU" */
 #define SMOD_SUBMENU_MAX_ITEMS    8u
 #define SMOD_SUBMENU_MAX_OPTS     6u
+#define SMOD_SUBMENU_FLAG_RADIO      1u         /* Flat vertical radio list packed across sub_items chunks */
+#define SMOD_SUBMENU_FLAG_AUTO_CLOSE 2u         /* Post KEY_MENU_EVENT on radio pick (1-tap return to Live View) */
+#define SMOD_SUBMENU_ITEM_TOGGLE     1u         /* Item reserved[0] tag: trailing normal toggle row in a radio list */
 /* flags bit 6: a multi-target descriptor table ("TGT1") follows the code (and RLC1/SMNU if set):
  *   SmodTargetHeader (16 bytes) + target_count x (SmodTargetEntry + hooks + word_patches) + fnv1a_32.
  * Each entry carries (oril_b8, oril_bc), library-relative hooks, and optional 32-bit word patches
@@ -238,7 +242,7 @@ typedef struct __attribute__((packed)) {
 typedef struct __attribute__((packed)) {
     uint32_t magic;
     uint8_t  item_count, bss_cfg_off;
-    uint16_t reserved;
+    uint16_t flags;          /* 0 = standard cycling rows; SMOD_SUBMENU_FLAG_* bits for radio list */
     uint32_t cfg_call_off;
 } SmodSubmenuHeader;
 typedef struct __attribute__((packed)) {
