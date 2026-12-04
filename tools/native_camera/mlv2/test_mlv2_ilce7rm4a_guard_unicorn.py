@@ -53,6 +53,13 @@ class Proc:
         self.comm = {PID: 'im.elf'}
         # E0828: a thread that runs only in the kernel and never takes a SIGSTOP (psm_dig_level_main).
         self.kernel_tid = None
+        self.utime = {}   # user time per thread for /proc/<pid>/task/<tid>/stat; 0 for kernel_tid, else 7
+
+    def stat(self, t):
+        comm = self.comm.get(t, 'worker')
+        ut = self.utime.get(t, 0 if t == self.kernel_tid else 7)
+        return (f'{t} ({comm}) S 1 {PID} {PID} 0 -1 4202560 1 0 0 0 {ut} 3 0 0 20 0 {len(self.tids)} 0 '
+                f'2117 0 0 4294967295 0 0 0 0 0 0 0 0 0 0 0 0 17 1 0 0 0 0 0\n').encode()
 
     def maps(self):
         return (f'{self.tb:08x}-{self.tb + 0x3000:08x} r-xp 00000000 fc:0f 2201       /usr/lib/libtestcmd.so\n'
@@ -115,7 +122,8 @@ def run_guard(proc, args, req=REQ, guard=GUARD):
     dirs = {'/proc': ['1', str(PID), 'self', 'meminfo'], f'/proc/{PID}/task': [str(t) for t in proc.tids]}
     for t in proc.tids:
         files[f'/proc/{PID}/task/{t}/comm'] = (proc.comm.get(t, 'worker') + '\n').encode()
-    fds, out, state = {}, bytearray(), {'next': 3, 'exit': None, 'attached': set(), 'touched': False, 'brk': 0x7E000000, 'mm': 0x70000000}
+        files[f'/proc/{PID}/task/{t}/stat'] = proc.stat(t)
+    fds, out, state = {}, bytearray(), {'next': 3, 'exit': None, 'attached': set(), 'touched': False, 'ptrace_calls': 0, 'brk': 0x7E000000, 'mm': 0x70000000}
     m.mem_map(state['brk'], 0x200000)
     # The gcc build is a static glibc binary: it reads its TLS through the kernel user helper page.
     m.mem_map(0xFFFF0000, 0x1000)
@@ -199,6 +207,7 @@ def run_guard(proc, args, req=REQ, guard=GUARD):
             ret(len(blob))
         elif n == 26:
             req, tid, addr, data = r[0], r[1], r[2], r[3]
+            state['ptrace_calls'] += 1
             if tid == proc.kernel_tid:
                 state['touched'] = True                      # any ptrace on it: its SIGSTOP would be pending forever
             if tid not in proc.tids:
@@ -265,6 +274,7 @@ def run_guard(proc, args, req=REQ, guard=GUARD):
     m.hook_add(uc.UC_HOOK_INTR, hook_intr)
     m.emu_start(entry, 0xFFFFFFFF, count=200_000_000)
     proc.touched = state['touched']
+    proc.ptrace_calls = state['ptrace_calls']
     return state['exit'], out.decode(errors='replace'), state['attached']
 
 
@@ -343,6 +353,25 @@ rc, out, att = run_guard(p6, ['install', '/tmp_bt/mlv2/mlv2.req'])
 check(rc == 0 and 'FREEZE skip=1 comm=psm_dig_level_m' in out and 'FREEZE threads=2' in out and
       'MLV2_RESULT=0 changed=1' in out and not att and not p6.touched,
       'the kernel-resident psm_dig_level_m thread is never ptraced; the other two are frozen and the install completes')
+
+# The name alone is not trusted (a thread can rename itself): a psm_dig_level_m thread with user time, or a
+# second thread of that name, makes the guard refuse (-96) before it ptraces anything.
+p7 = Proc(VB, TB)
+p7.kernel_tid = PID + 2
+p7.comm[p7.kernel_tid] = 'psm_dig_level_m'
+p7.utime[p7.kernel_tid] = 1
+rc, out, _ = run_guard(p7, ['install', '/tmp_bt/mlv2/mlv2.req'])
+check(rc != 0 and 'MLV2_RESULT=-96 freeze' in out and 'FREEZE' not in out and 'INSTALLED' not in out and
+      p7.ptrace_calls == 0 and p7.read(VB + HOOKS['set_root'], 16) == before['set_root'],
+      'a psm_dig_level_m thread with user time is refused (-96), nothing ptraced or written')
+p8 = Proc(VB, TB)
+p8.kernel_tid = PID + 2
+p8.comm[PID + 2] = p8.comm[PID + 3] = 'psm_dig_level_m'
+p8.utime[PID + 3] = 0
+rc, out, _ = run_guard(p8, ['install', '/tmp_bt/mlv2/mlv2.req'])
+check(rc != 0 and 'MLV2_RESULT=-96 freeze' in out and 'FREEZE' not in out and 'INSTALLED' not in out and
+      p8.ptrace_calls == 0 and p8.read(VB + HOOKS['set_root'], 16) == before['set_root'],
+      'two kernel-resident psm_dig_level_m threads are refused (-96), nothing ptraced or written')
 
 bad = bytearray(REQ)
 bad[36 + 12 * hdr[8] + 0x40] ^= 0xFF          # a shim byte (covered by the request fnv)
