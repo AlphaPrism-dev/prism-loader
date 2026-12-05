@@ -1,4 +1,4 @@
-/* Bounded read-only Mod Loader v2 SD package reader (FAT32 + exFAT on /dev/mmca1 250:11). */
+/* Bounded read-only Mod Loader v2 SD package reader (FAT32 + exFAT on /dev/mmca1 250:11 or /dev/mmcb1 250:31). */
 #ifndef MLV2_BARE_ARM
 #define _DEFAULT_SOURCE
 #define _FILE_OFFSET_BITS 64
@@ -403,38 +403,119 @@ static int extract_archive(int fd, const struct fs_info *fs, struct entry item, 
     return result;
 }
 
-static int package_ok(int fd, struct fs_info *fs, struct entry *archive) {
+/* 0 = package found; otherwise the first failing step (used by --why; callers only test != 0). */
+static int package_step(int fd, struct fs_info *fs, struct entry *archive) {
     struct entry hit;
-    if (parse_fs(fd, fs) ||
-        find_entry(fd, fs, "disable_hook", &hit) != 0 ||
-        find_entry(fd, fs, "disable.txt", &hit) != 0 ||
-        find_entry(fd, fs, "MLV2.OFF", &hit) != 0 ||
-        find_entry(fd, fs, "MLV2.TAR", archive) != 1 ||
-        archive->directory || !archive->bytes || archive->bytes > MAX_ARCHIVE)
-        return -1;
+    if (parse_fs(fd, fs)) return 1;
+    if (find_entry(fd, fs, "disable_hook", &hit) != 0) return 2;
+    if (find_entry(fd, fs, "disable.txt", &hit) != 0) return 3;
+    if (find_entry(fd, fs, "MLV2.OFF", &hit) != 0) return 4;
+    if (find_entry(fd, fs, "MLV2.TAR", archive) != 1) return 5;
+    if (archive->directory || !archive->bytes || archive->bytes > MAX_ARCHIVE) return 6;
     return 0;
 }
 
-int card_read_main(int argc, char **argv) {
-    int presence_only = argc == 2 && streq_exact(argv[1], "--present");
-    if (argc != 1 && !presence_only) return 2;
+/* --why: one diagnostic line per candidate node on stderr. Reads exactly what a normal run reads; writes nothing. */
+static int g_why;
 
-    const char *dev_path = "/dev/mmca1";
-    const char *out_path = STAGE "/card.tar";
-#if defined(MLV2_HOST_TEST) && !defined(MLV2_BARE_ARM)
-    const char *env_img = getenv("MLV2_CARD_READ_IMAGE");
-    const char *env_out = getenv("MLV2_CARD_READ_OUT");
-    if (env_img && *env_img) dev_path = env_img;
-    if (env_out && *env_out) out_path = env_out;
+static void why_out(const char *s) {
+    unsigned n = 0;
+    while (s[n]) n++;
+#ifdef MLV2_BARE_ARM
+    sys_write(2, s, n);
+#else
+    if (write(2, s, n) < 0) {}
 #endif
+}
 
+static void why_hex(uint64_t v, unsigned digits) {
+    char b[17];
+    for (unsigned i = 0; i < digits && i < 16u; i++) {
+        unsigned d = (unsigned)(v >> (4u * (digits - 1u - i))) & 15u;
+        b[i] = (char)(d < 10u ? '0' + d : 'a' + d - 10u);
+    }
+    b[digits < 16u ? digits : 16u] = 0;
+    why_out(b);
+}
+
+static void why_sector0(int fd) {
+    if (!g_why) return;
+    if (read_sectors(fd, sec_buf, 0, 1, 0)) { why_out(" sector0=READ_ERROR"); return; }
+    why_out(" sector0=");
+    for (unsigned i = 0; i < 16u; i++) why_hex(sec_buf[i], 2);
+    why_out(" sig=");
+    why_hex(le16(sec_buf + 510), 4);
+}
+
+static const char *const why_steps[] = {
+    "package OK", "filesystem not recognized", "disable_hook present", "disable.txt present",
+    "MLV2.OFF present", "MLV2.TAR not found in root", "MLV2.TAR invalid size or directory",
+};
+
+/* Candidate card nodes, tried in order. /dev/mmca1 (250:11) is the card partition on the bodies verified so far
+ * and in the QEMU machines; on a real ILCE-7M3 4.04 the Slot 1 card is /dev/mmcb1 (250:31, kernel name mmcb30p1)
+ * while /dev/mmca1 stays an empty static node whose open() fails with ENXIO. A node is used only if it opens, is
+ * the expected block device and carries MLV2.TAR; status 3 still means "no candidate could be opened". */
+struct card_node { const char *path; unsigned minor; const char *disk; };
+static const struct card_node card_nodes[] = {
+    { "/dev/mmca1", 11u, "/dev/mmca" },
+    { "/dev/mmcb1", 31u, "/dev/mmcb" },
+};
+
+/* --why only: open PATH (non-blocking or blocking), read SIZE bytes at offset 0, print the raw result
+ * (bytes read, or -errno). Read-only; the bytes are discarded except the MBR partition start on a whole disk. */
+static void why_probe(const char *path, int nonblock, unsigned size) {
+    why_out("  probe ");
+    why_out(path);
+    why_out(nonblock ? " nonblock" : " block");
+    why_out(" size=");
+    why_hex(size, 4);
+#ifdef MLV2_BARE_ARM
+    int fd = sys_open(path, O_RDONLY | O_NOFOLLOW | (nonblock ? O_NONBLOCK : 0), 0);
+    if (fd < 0) { why_out(" open=-"); why_hex((uint32_t)-fd, 2); why_out("\n"); return; }
+    uint64_t res = 0;
+    long sk = sc5(140, fd, 0, 0, (long)&res, 0);
+    long r = sys_read(fd, io_buf, size);
+    sys_close(fd);
+    why_out(" seek=");
+    why_hex((uint32_t)sk, 8);
+    if (r < 0) { why_out(" read=-"); why_hex((uint32_t)-r, 2); }
+#else
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | (nonblock ? O_NONBLOCK : 0));
+    if (fd < 0) { why_out(" open=-"); why_hex((uint32_t)errno, 2); why_out("\n"); return; }
+    long r = (long)pread(fd, io_buf, size, 0);
+    int e = errno;
+    close(fd);
+    if (r < 0) { why_out(" read=-"); why_hex((uint32_t)e, 2); }
+#endif
+    else {
+        why_out(" read=");
+        why_hex((uint32_t)r, 4);
+        if (r >= 512) {
+            why_out(" first8=");
+            for (unsigned i = 0; i < 8u; i++) why_hex(io_buf[i], 2);
+            why_out(" sig=");
+            why_hex(le16(io_buf + 510), 4);
+            why_out(" mbr_p1_lba=");
+            why_hex(le32(io_buf + 0x1C6), 8);
+        }
+    }
+    why_out("\n");
+}
+
+static int try_card_node(const char *dev_path, unsigned minor_no, const char *disk_path, int presence_only,
+                         const char *out_path, int *opened) {
 #ifdef MLV2_BARE_ARM
     int fd = sys_open(dev_path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK, 0);
-    if (fd < 0) return 3;
+    if (fd < 0) {
+        if (g_why) { why_out(dev_path); why_out(": open failed errno="); why_hex((uint32_t)-fd, 2); why_out("\n"); }
+        return 3;
+    }
+    *opened = 1;
     struct stat64 st;
     zero_mem(&st, sizeof(st));
     int stat_ok = (sys_fstat64(fd, &st) == 0);
-    uint64_t expected_rdev = 0xfa0bULL;
+    uint64_t expected_rdev = (250ULL << 8) | minor_no;
 #ifdef MLV2_QEMU_RAM15
     if (stat_ok && st.st_rdev == 0x010fULL) expected_rdev = 0x010fULL;
 #endif
@@ -443,26 +524,87 @@ int card_read_main(int argc, char **argv) {
                   st.st_rdev == expected_rdev);
 #else
     int fd = open(dev_path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0) return 3;
+    if (fd < 0) {
+        if (g_why) { why_out(dev_path); why_out(": open failed errno="); why_hex((uint32_t)errno, 2); why_out("\n"); }
+        return 3;
+    }
+    *opened = 1;
     struct stat st;
     int blk_ok = (fstat(fd, &st) == 0 && S_ISBLK(st.st_mode) &&
-                  major(st.st_rdev) == 250 && minor(st.st_rdev) == 11);
-#ifdef MLV2_HOST_TEST
-    if (env_img && *env_img) blk_ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode));
-#endif
+                  major(st.st_rdev) == 250 && (unsigned)minor(st.st_rdev) == minor_no);
 #endif
 
     struct fs_info fs;
     struct entry archive;
     int result = 1;
-    if (blk_ok && !package_ok(fd, &fs, &archive))
-        result = presence_only ? 0 : (extract_archive(fd, &fs, archive, out_path) ? 2 : 0);
+    int step = blk_ok ? package_step(fd, &fs, &archive) : -1;
+    if (g_why) {
+        why_out(dev_path);
+        why_out(": opened mode=");
+        why_hex((uint64_t)st.st_mode, 6);
+        why_out(" rdev=");
+        why_hex((uint64_t)st.st_rdev, 8);
+        why_out(blk_ok ? " (expected device)" : " (NOT the expected block device)");
+        why_sector0(fd);
+        if (step >= 0) { why_out(" -> "); why_out(why_steps[step]); }
+        why_out("\n");
+        if (step != 0) {
+            why_probe(dev_path, 1, 512u);
+            why_probe(dev_path, 0, 512u);
+            why_probe(dev_path, 0, 4096u);
+            why_probe(disk_path, 0, 512u);
+            why_probe(disk_path, 1, 512u);
+        }
+    }
+    if (step == 0)
+        result = (presence_only || g_why) ? 0 : (extract_archive(fd, &fs, archive, out_path) ? 2 : 0);
 #ifdef MLV2_BARE_ARM
     sys_close(fd);
 #else
     close(fd);
 #endif
     return result;
+}
+
+int card_read_main(int argc, char **argv) {
+    int presence_only = argc == 2 && streq_exact(argv[1], "--present");
+    g_why = argc == 2 && streq_exact(argv[1], "--why");
+    if (argc != 1 && !presence_only && !g_why) return 2;
+
+    const char *out_path = STAGE "/card.tar";
+#if defined(MLV2_HOST_TEST) && !defined(MLV2_BARE_ARM)
+    const char *env_img = getenv("MLV2_CARD_READ_IMAGE");
+    const char *env_out = getenv("MLV2_CARD_READ_OUT");
+    if (env_out && *env_out) out_path = env_out;
+    if (env_img && *env_img) {
+        int fd = open(env_img, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+        if (fd < 0) return 3;
+        struct stat st;
+        int img_ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode));
+        struct fs_info fs;
+        struct entry archive;
+        int result = 1;
+        if (img_ok && !package_step(fd, &fs, &archive))
+            result = presence_only ? 0 : (extract_archive(fd, &fs, archive, out_path) ? 2 : 0);
+        close(fd);
+        return result;
+    }
+#endif
+
+    int opened = 0;
+    int result = 3;
+    for (unsigned i = 0; i < sizeof(card_nodes) / sizeof(card_nodes[0]); i++) {
+        int node_opened = 0;
+        int r = try_card_node(card_nodes[i].path, card_nodes[i].minor, card_nodes[i].disk, presence_only, out_path,
+                              &node_opened);
+        if (r == 0 && !g_why) return 0;
+        if (node_opened) {
+            opened = 1;
+            /* An extraction error (2) wins over "opened but no package" (1). */
+            if (r == 2 || result == 3) result = r;
+        }
+    }
+    return opened ? result : 3;
 }
 
 #ifdef MLV2_BARE_ARM

@@ -1,5 +1,6 @@
 #!/bin/sh
-# ILCE-7M3 4.04 one-shot volatile launcher for Mod Loader v2 (QEMU-verified only; no camera run).
+# ILCE-7M3 4.04 one-shot volatile launcher for Mod Loader v2 (camera: reaches READY; the Slot 1 card is
+# /dev/mmcb1 on a real body, /dev/mmca1 in QEMU, and the reader tries both).
 #
 # Same runtime contract as sd_boot_ilce7m3.sh (E0806, E0807) minus every persistent part: there is no
 # /etc/ld.so.preload hook and nothing under /setting. This script and the card reader live in a
@@ -126,7 +127,7 @@ find_im_pid() {
 remaining=300
 im_pid=""
 while :; do
-    if [ -b /dev/mmca1 ] && im_pid=$(find_im_pid) &&
+    if { [ -b /dev/mmca1 ] || [ -b /dev/mmcb1 ]; } && im_pid=$(find_im_pid) &&
         "$bb" grep -q '/libtestcmd\.so$' "/proc/$im_pid/maps" &&
         "$bb" grep -q '/viewUnified2\.so$' "/proc/$im_pid/maps"; then
         break
@@ -138,13 +139,25 @@ done
 echo "A7M3_RAM_READY im_pid=$im_pid"
 
 card_tries=120
+card_wait_logged=0
 while :; do
     rc=0
     run_tmo "$reader" || rc=$?
     if [ "$rc" -eq 0 ]; then break; fi
-    if [ "$rc" -ne 3 ] || [ "$card_tries" -le 0 ]; then
+    if [ "$card_tries" -le 0 ] || { [ "$rc" -ne 1 ] && [ "$rc" -ne 3 ] && [ "$rc" -ne 124 ]; }; then
         echo "A7M3_RAM_PACKAGE_UNAVAILABLE rc=$rc"
+        echo "A7M3_RAM_CARD_WHY_LAST"
+        run_tmo "$reader" --why 2>&1 || true
+        echo "A7M3_RAM_CARD_MOUNTS"
+        "$bb" grep -E 'mmc|/mnt|vfat|exfat|texfat|fuse' /proc/mounts 2>&1 || true
+        "$bb" ls -la /dev/mmc* 2>&1 || true
+        "$bb" cat /proc/partitions 2>&1 || true
         exit 0
+    fi
+    if [ "$card_wait_logged" -eq 0 ]; then
+        echo "A7M3_RAM_CARD_WAIT rc=$rc"
+        run_tmo "$reader" --why 2>&1 || true
+        card_wait_logged=1
     fi
     card_tries=$((card_tries - 1))
     "$bb" sleep 1
