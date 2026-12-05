@@ -233,7 +233,7 @@ static int node_int_prop(Node *n, int32_t prop, int32_t *out) {
  * uses the sixth tab's icon instead. The hook is looked up at the live libObj.so base; on the
  * ILCE-6400 2.00 public updater build 8.2.5.7 the lookup sits 0x70 later (MTL_HOOK_ADDR_FW200). */
 static int mtl_present(void) {
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3) || \
+#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || \
     defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10) || defined(MLV2_TARGET_ILCE7RM4A)
     return 0;   /* a6100/a7c have no v1 ModsTabLook hook; always use the sixth tab's icon */
 #else
