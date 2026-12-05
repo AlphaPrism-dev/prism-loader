@@ -35,6 +35,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(MLV2_TARGET_ILCE7RM4A) && !defined(MLV2_FREEZE_SKIP_COMM)
+#define MLV2_FREEZE_SKIP_COMM "psm_dig_level_m"   /* see kernel_resident() */
+#endif
+
 #ifdef MLV2_TARGET_ILCE6400A
 #define SHIM_ADDR             0x05d76800u
 #define SHIM_CAP              2048u
@@ -96,6 +100,15 @@
 #define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0xa8b2f8u)
 #define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0xa8b278u)
 #define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0xa8b2f8u)
+#elif defined(MLV2_TARGET_ILCE7RM4A)
+/* ILCE-7RM4A 1.13 viewUnified2.so d838dd8d... (E0828, ilce7rm4a_layout.py); ILCE-6400 hook bytes. */
+#define HOOK_SET_ROOT         (REF_VIEW_BASE + 0x6e22e4u)
+#define HOOK_REFRESH          (REF_VIEW_BASE + 0x6e2728u)
+#define HOOK_OPEN_ITEM        (REF_VIEW_BASE + 0x6e2cecu)
+#define RECT_TBL1_SLOT6       (REF_VIEW_BASE + 0x8dfb84u)
+#define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0x8dfc04u)
+#define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0x8dfb84u)
+#define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0x8dfc04u)
 #else
 #define HOOK_SET_ROOT         0x15b91654u
 #define HOOK_REFRESH          0x15b91a80u
@@ -168,15 +181,63 @@ static unsigned char owned[512], stopped[512];
 static int stop_sig[512];
 
 /* ---- thread freeze (same protocol as the v1 guard) ---- */
+#ifdef MLV2_FREEZE_SKIP_COMM
+/* ILCE-7RM4A 1.13 (E0828): im.elf's psm_dig_level_main thread is created by the accel driver and then
+ * runs only in the kernel (it has no user time): it waits for messages there, and while any signal is
+ * pending its receive fails and it retries with msleep() forever. A SIGSTOP from PTRACE_ATTACH therefore
+ * never stops it, and the blocking waitpid() below never returns. It never runs view or libtestcmd code,
+ * so it is left out of the freeze: it is neither attached nor signalled. A thread can set its own name,
+ * so the name alone is not enough: the skipped thread must also show 0 user time (field 14 of
+ * /proc/<pid>/task/<tid>/stat), and only one thread may be skipped. Otherwise the freeze is refused (-96).
+ * Returns 1 to skip the thread, 0 for another thread, -1 to refuse. */
+static unsigned skipped;
+static int kernel_resident(const char *tid) {
+    char path[96 + sizeof(((struct dirent *)0)->d_name)], line[512] = {0};
+    snprintf(path, sizeof(path), "%s/task/%s/comm", proc_dir, tid);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int same = 0;
+    if (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = 0;
+        same = !strcmp(line, MLV2_FREEZE_SKIP_COMM);
+    }
+    fclose(f);
+    if (!same) return 0;
+    snprintf(path, sizeof(path), "%s/task/%s/stat", proc_dir, tid);
+    f = fopen(path, "r");
+    if (!f) return -1;
+    char *got = fgets(line, sizeof(line), f);
+    fclose(f);
+    char *p = got ? strrchr(line, ')') : 0;   /* fields after "(comm)" start with field 3, the state */
+    if (!p) return -1;
+    for (int field = 2; field < 14; field++) {
+        while (*++p == ' ') {}
+        if (!*p) return -1;
+        if (field < 13) while (p[1] && p[1] != ' ') p++;
+    }
+    char *end;
+    unsigned long utime = strtoul(p, &end, 10);
+    if (end == p || (*end != ' ' && *end)) return -1;
+    return utime == 0 ? 1 : -1;
+}
+#endif
 static int enumerate(pid_t *out, unsigned *count) {
     DIR *dir = opendir(proc_path("task"));
     struct dirent *e;
     unsigned n = 0;
     if (!dir) return -90;
+#ifdef MLV2_FREEZE_SKIP_COMM
+    skipped = 0;
+#endif
     while ((e = readdir(dir))) {
         char *end;
         long id = strtol(e->d_name, &end, 10);
         if (!*e->d_name || *end || id <= 0) continue;
+#ifdef MLV2_FREEZE_SKIP_COMM
+        int kr = kernel_resident(e->d_name);
+        if (kr < 0 || (kr > 0 && skipped)) { closedir(dir); return -96; }
+        if (kr > 0) { skipped++; continue; }
+#endif
         if (n >= 512) { closedir(dir); return -91; }
         out[n++] = (pid_t)id;
     }
@@ -212,6 +273,9 @@ static int freeze(void) {
     tid_count = attached = 0;
     int err = enumerate(tids, &tid_count);
     if (err) return err;
+#ifdef MLV2_FREEZE_SKIP_COMM
+    printf("FREEZE skip=%u comm=%s\n", skipped, MLV2_FREEZE_SKIP_COMM);
+#endif
     for (unsigned i = 0; i < tid_count; i++) {
         if (ptrace(PTRACE_ATTACH, tids[i], 0, 0)) { resume(); return -93; }
         owned[i] = 1;
