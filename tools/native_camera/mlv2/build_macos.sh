@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
 usage() {
-    echo "Usage: $0 OUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203] [--core-only]"
+    echo "Usage: $0 OUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203] [--core-only] [--with-tests]"
 }
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then usage; exit 0; fi
 if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
@@ -14,11 +14,13 @@ OUT=$1
 shift
 TARGET="${MLV2_TARGET:-ilce_6400}"
 CORE_ONLY=0
+WITH_TESTS=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --target) TARGET="${2:?missing value for --target}"; shift 2 ;;
         --target=*) TARGET="${1#*=}"; shift ;;
         --core-only) CORE_ONLY=1; shift ;;
+        --with-tests) WITH_TESTS=1; shift ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -144,3 +146,35 @@ if "$OBJDUMP" -d "$OUT/shim.elf" | grep -qE "<(memcpy|memset|__aeabi_[a-z]*div[a
     exit 1
 fi
 python3 tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
+
+if [[ "$WITH_TESTS" -eq 1 ]]; then
+    PY=python3
+    if [[ -x "./venv/bin/python" ]]; then
+        PY="./venv/bin/python"
+    fi
+    ZIG="${ZIG_CC:-/opt/homebrew/bin/zig}"
+    if [[ ! -x "$ZIG" ]]; then
+        ZIG="$(command -v zig || true)"
+    fi
+    if [[ -n "$ZIG" && -x "$ZIG" ]]; then
+        "$ZIG" cc -target arm-linux-musleabi -mcpu=cortex_a5 -Os -static -Wall -Wextra -Werror \
+            ${target_defs[@]+"${target_defs[@]}"} "$D/mlv2_guard.c" -o "$OUT/mlv2_guard_arm"
+    else
+        echo "Warning: zig not found; skipping mlv2_guard_arm build" >&2
+    fi
+    "$CC" "${common[@]}" -fpie -fvisibility=hidden -c "$D/test_mod.c" -o "$OUT/test_mod.o"
+    "$LD" --build-id=none -T "$D/mod_v2.ld" "$OUT/test_mod.o" -o "$OUT/test_mod.elf"
+    "$PY" -m tools.research.pack_mod_v2 --elf "$OUT/test_mod.elf" --name "Test Mod" --on t_life --off t_life \
+        --hook 0x33000100:2de9f04788b04ff014080122:t_hook --out "$OUT/TestMod.mod" > /dev/null
+    "$PY" -m tools.research.pack_mod_v2 --elf "$OUT/test_mod.elf" --name "USB Streaming Test" --on t_life --off t_life \
+        --action --out "$OUT/ActionTest.mod" > /dev/null
+    "$PY" -m tools.research.pack_mod_v2 --elf "$OUT/test_mod.elf" --name "Submenu Test" --on t_life --off t_life \
+        --bss 16 --submenu-bss-off 4 --submenu-cfg t_cfg \
+        --hook 0x33000100:2de9f04788b04ff014080122:t_hook \
+        --submenu-item "Binning Mode:0:2x2 Bayer|2x2 Mono|Sensor Only" \
+        --submenu-item "Photon Gain:0:+2 EV (4x)|+1 EV (2x)|+0 EV (1x)" \
+        --submenu-item "Spatial Kernel:1:Binomial|Box Sum" \
+        --submenu-item "ARW Output:0:16-bit Uncomp|14-bit cRAW" \
+        --submenu-item "FD Conv Gain:0:Force HCG|Stock Auto|Force LCG" \
+        --out "$OUT/SubmenuTest.mod" > /dev/null
+fi
