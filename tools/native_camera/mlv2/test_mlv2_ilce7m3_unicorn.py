@@ -9,16 +9,12 @@ Usage: python tools/native_camera/mlv2/test_mlv2_ilce7m3_unicorn.py BUILD_DIR LI
 (BUILD_DIR needs mlv2.req, core.bin and HelloA7M3.mod; HelloAction.mod and HelloOptions.mod from
  hello_mod.c enable the action/submenu scenario; LIB_DIR = extracted 4.04 lib/).
 """
-import re
 import struct
 import sys
 from pathlib import Path
 
 import unicorn as uc
 from unicorn import arm_const as A
-
-# core_init logs the context version it was built with (core.c CTX_VERSION).
-CTX_VERSION = int(re.search(r'#define CTX_VERSION\s+(\d+)u', Path(__file__).with_name('core.c').read_text()).group(1))
 
 B = Path(sys.argv[1])
 LIB = Path(sys.argv[2])
@@ -92,7 +88,7 @@ class Cam:
         if libobj:   # /proc/self/maps names libObj.so; the four MENU-key entries are trapped below
             self.files['/proc/self/maps'] = (f'{OB:08x}-{OB + 0x11F6000:08x} r-xp 00000000 fc:0f 2111       /usr/lib/libObj.so\n'
                                              f'{OB + 0x11FD000:08x}-{OB + 0x12F0000:08x} rw-p 011f5000 fc:0f 2111       /usr/lib/libObj.so\n').encode()
-            for page in sorted({(OB + a) & ~0xFFF for a in (EV_NEW, EV_CTOR, EV_PUSH, EV_MGR)}):
+            for page in sorted({(OB + a) & ~0xFFF for a in (EV_NEW, EV_CTOR, EV_PUSH, EV_MGR, 0x008159fe)}):
                 m.mem_map(page, 0x1000)
             m.mem_write(OB + EV_MGR, struct.pack('<I', 0x3E000100))
             m.mem_map(0x3E000000, 0x1000)
@@ -288,8 +284,7 @@ check(r0 == 1 and cam.m.reg_read(A.UC_ARM_REG_SP) == entry_sp and cam.m.reg_read
       'set_root returns through its own epilogue with callee-saved registers restored')
 check(cam.u32(cam.root + 8) == 7 and cam.u32(cam.u32(cam.root + 4) + 24) != 0, 'root has 7 children; tab 7 is the Mods node')
 log = cam.log()
-check('core_load' in log and f'core_init {CTX_VERSION:08x}' in log,
-      f'shim loaded core.bin and core_init ran (CTX {CTX_VERSION})')
+check('core_load' in log and 'core_init 00000004' in log, 'shim loaded core.bin and core_init ran (CTX 4)')
 check('tab_icon_tab6' in log, 'no ModsTabLook on 4.04: tab uses the 6th tab icon')
 
 # ---- 2. refresh on tab 7 draws the Mods rows with the 4.04 widget offsets ----
