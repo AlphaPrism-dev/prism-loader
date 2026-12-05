@@ -1,11 +1,11 @@
 #!/bin/bash
 # Build Mod Loader v2 core.bin (and optionally shim/req) on macOS (Homebrew llvm@22 clang + lld@22).
-# Usage: bash tools/native_camera/mlv2/build_macos.sh OUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c] [--core-only]
+# Usage: bash tools/native_camera/mlv2/build_macos.sh OUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203] [--core-only]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
 usage() {
-    echo "Usage: $0 OUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c] [--core-only]"
+    echo "Usage: $0 OUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203] [--core-only]"
 }
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then usage; exit 0; fi
 if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
@@ -29,6 +29,8 @@ elif [[ "$TARGET" == "ilce_6100" ]]; then
     TARGET="a6100"
 elif [[ "$TARGET" == "ilce_7c" ]]; then
     TARGET="a7c"
+elif [[ "$TARGET" == "ilce_7c_203" ]]; then
+    TARGET="a7c_203"
 fi
 
 LLVM=/opt/homebrew/opt/llvm@22/bin
@@ -68,6 +70,14 @@ elif [[ "$TARGET" == "a6100" ]]; then
     RELOC_VIEW=0x155f6000u
 elif [[ "$TARGET" == "a7c" ]]; then
     target_defs=(-DMLV2_TARGET_A7C=1)
+    SHIM_LD="$D/shim.ld"
+    sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
+    RELOC_SHIM=0x05663800u
+    RELOC_VIEW=0x155f6000u
+elif [[ "$TARGET" == "a7c_203" ]]; then
+    # ILCE-7C FW 2.03 (E0828): same body, shim cave and reference bases as a7c; only the
+    # viewUnified2.so offsets moved (MLV2_TARGET_A7C_203).
+    target_defs=(-DMLV2_TARGET_A7C_203=1)
     SHIM_LD="$D/shim.ld"
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u

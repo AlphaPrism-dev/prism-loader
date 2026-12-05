@@ -36,6 +36,23 @@
 #define MLV2_MENU_REFRESH_OFF 0x7fada8u
 #define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xd9e550u)
 #define MLV2_REF_SHIM_ADDR    0x05662800u
+#elif defined(MLV2_TARGET_A7C_203)
+/* ILCE-7C FW 2.03 (viewUnified2.so 236532d4..., E0828, a7c_layout.py FW203_*): the same body and
+ * reference bases as MLV2_TARGET_A7C, only the viewUnified2.so offsets moved. */
+#define MLV2_REF_VIEW_BASE    0x155e6000u
+#define MLV2_REF_TESTCMD_BASE 0x05660000u
+#define MLV2_SET_TEXT_OFF     0x1821ecu   /* GEN_Label::setTextDirect@plt (Thumb veneer) */
+#define MLV2_SET_MODE_OFF     0x18910cu   /* ux::wgtsys::Widget::setMode@plt (Thumb veneer) */
+/* PAS_MenuListTab relayout(menu, arg): re-lays out the list and calls the hooked refresh
+ * (+0x800ff8); it is open_item hook + 0xcc, as on FW 2.00 (0x7facdc + 0xcc; E0828
+ * FW203_MENU_REFRESH_OFF). */
+#define MLV2_MENU_REFRESH_OFF 0x801688u
+#define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xd9f98cu)
+#define MLV2_REF_SHIM_ADDR    0x05662800u
+/* Same ILCE-7C body as MLV2_TARGET_A7C: CPUs 2 and 3 are held by the camera core's kernel
+ * threads (exec.coremode=1), so cacheflush stays on CPUs 0-1 (E9318). mlv2_sys.h honours this
+ * define, so the shim and the core pick it up too. */
+#define MLV2_FLUSH_CPU_MASK   0x3u
 #elif defined(MLV2_TARGET_ILCE7M3)
 /* ILCE-7M3 4.04 (viewUnified2.so f561a1e5..., E0807, ilce7m3_layout.py). Reference bases are the
  * ILCE-6400 ones; the guard and the core take the live bases from /proc/<pid>/maps. */
