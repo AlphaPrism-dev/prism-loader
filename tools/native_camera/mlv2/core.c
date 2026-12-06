@@ -106,8 +106,8 @@ typedef struct {
 #define CTX_BYTES ((sizeof(Ctx) + 0xfffu) & ~0xfffu)
 
 #if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
-    !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && !defined(MLV2_TARGET_ZVE10) && \
-    !defined(MLV2_TARGET_ILCE7RM4A)
+    !defined(MLV2_TARGET_A7C_203) && !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && \
+    !defined(MLV2_TARGET_ZVE10) && !defined(MLV2_TARGET_ILCE7RM4A)
 /* ---- CTX_VERSION 2 layout (mlv2-layout-build-4 on ILCE-6400, for live upgrade) ---- */
 #define V2_MAX_MODS  12u
 #define V2_MAX_PAGES 2u
@@ -250,9 +250,14 @@ static int node_int_prop(Node *n, int32_t prop, int32_t *out) {
  * uses the sixth tab's icon instead. The hook is looked up at the live libObj.so base; on the
  * ILCE-6400 2.00 public updater build 8.2.5.7 the lookup sits 0x70 later (MTL_HOOK_ADDR_FW200). */
 static int mtl_present(void) {
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || \
-    defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10) || defined(MLV2_TARGET_ILCE7RM4A)
+#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_A7C_203) || \
+    defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10)
     return 0;   /* a6100/a7c have no v1 ModsTabLook hook; always use the sixth tab's icon */
+#elif defined(MLV2_TARGET_ILCE7RM4A)   /* ModsTabLook */
+    /* ILCE-7RM4A 1.13: the 8.2.5.7 lookup at libObj.so + 0x85fbde (ModsTabLook --target ilce_7rm4a, E0829).
+     * The SMOD v2 hook writes ldr.w pc, [pc] there. */
+    if (!core_libobj_ok) return 0;
+    return *(volatile uint32_t *)(REF_LIBOBJ_BASE + 0x85fbdeu + 2u + core_libobj_bias) == 0xf000f8dfu;
 #else
     if (!core_libobj_ok) return 0;
     if (*(volatile uint32_t *)(MTL_HOOK_ADDR + 2u + core_libobj_bias) == 0xf000f8dfu) return 1;
@@ -1118,6 +1123,13 @@ static const char *state_text_top(const Mod *m) {
 #define REF_OP_NEW       (REF_LIBOBJ_BASE + 0x001084d0u)
 #define REF_EV_CTOR      (REF_LIBOBJ_BASE + 0x00898b11u)
 #define REF_EVMGR_PUSH   (REF_LIBOBJ_BASE + 0x0089a0bdu)
+#elif defined(MLV2_TARGET_A7C_203)
+/* libObj.so a05b335e... (FW 2.03, E0828, a7c_layout.py FW203_LIBOBJ_EVENTS): g_pEvtMgr .bss,
+ * _Znwj ARM PLT entry, Event::Event Thumb, EventManager::push Thumb. */
+#define REF_EVMGR_DIRECT (REF_LIBOBJ_BASE + 0x148d210u)
+#define REF_OP_NEW       (REF_LIBOBJ_BASE + 0x00108c40u)
+#define REF_EV_CTOR      (REF_LIBOBJ_BASE + 0x008a02e9u)
+#define REF_EVMGR_PUSH   (REF_LIBOBJ_BASE + 0x008a1895u)
 #elif defined(MLV2_TARGET_ILCE7M3)
 /* libObj.so 1117453a... (4.04): g_pEvtMgr .bss, _Znwj ARM PLT entry, Event::Event, EventManager::push. */
 #define REF_EVMGR_DIRECT (REF_LIBOBJ_BASE + 0x13288b8u)
@@ -1163,7 +1175,9 @@ static int post_menu_key(Ctx *c) {
     uint32_t op_new = REF_OP_NEW;
     uint32_t ev_ctor = REF_EV_CTOR;
     uint32_t evmgr_push = REF_EVMGR_PUSH;
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE7M3) || defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10) || defined(MLV2_TARGET_ILCE7RM4A)
+#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_A7C_203) || \
+    defined(MLV2_TARGET_ILCE7M3) || defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10) || \
+    defined(MLV2_TARGET_ILCE7RM4A)
     (void)c;
     uint32_t mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT + b);
 #elif defined(MLV2_TARGET_ILCE6400A)
@@ -1895,8 +1909,8 @@ int core_init(ShimState *s) {
     Ctx *c = (Ctx *)s->ctx;
     if (c && (c->magic != CTX_MAGIC || c->version != CTX_VERSION)) {
 #if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
-    !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && !defined(MLV2_TARGET_ZVE10) && \
-    !defined(MLV2_TARGET_ILCE7RM4A)
+    !defined(MLV2_TARGET_A7C_203) && !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && \
+    !defined(MLV2_TARGET_ZVE10) && !defined(MLV2_TARGET_ILCE7RM4A)
         if (c->magic == CTX_MAGIC && c->version == 2u) {
             V2Ctx *v2 = (V2Ctx *)c;
             if (v2->mod_count > V2_MAX_MODS) { ml_log("core_refuse", v2->version); return -1; }

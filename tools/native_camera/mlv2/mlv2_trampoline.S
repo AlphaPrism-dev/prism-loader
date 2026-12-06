@@ -23,6 +23,11 @@
 #define HOOK_SET_ROOT_OFF  0x7fa2e0
 #define HOOK_REFRESH_OFF   0x7fa718
 #define HOOK_OPEN_ITEM_OFF 0x7facdc
+#elif defined(MLV2_TARGET_A7C_203)
+/* ILCE-7C FW 2.03 (E0828, a7c_layout.py FW203_HOOKS); the original bytes equal the FW 2.00 ones. */
+#define HOOK_SET_ROOT_OFF  0x800bc0
+#define HOOK_REFRESH_OFF   0x800ff8
+#define HOOK_OPEN_ITEM_OFF 0x8015bc
 #elif defined(MLV2_TARGET_ILCE7M3)
 /* ILCE-7M3 4.04: initMenuDataForList, refresh and openLevel2Popup (E0807). */
 #define HOOK_SET_ROOT_OFF  0x5828ca

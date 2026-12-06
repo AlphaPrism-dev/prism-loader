@@ -73,6 +73,16 @@
 #define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0x9ff388u)
 #define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0x9ff308u)
 #define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0x9ff388u)
+#elif defined(MLV2_TARGET_A7C_203)
+/* ILCE-7C FW 2.03 viewUnified2.so 236532d4... (E0828, a7c_layout.py FW203_*). The hook original
+ * bytes are the FW 2.00 ones; the sites and both rectangle tables moved with the file. */
+#define HOOK_SET_ROOT         (REF_VIEW_BASE + 0x800bc0u)
+#define HOOK_REFRESH          (REF_VIEW_BASE + 0x800ff8u)
+#define HOOK_OPEN_ITEM        (REF_VIEW_BASE + 0x8015bcu)
+#define RECT_TBL1_SLOT6       (REF_VIEW_BASE + 0xa00460u)
+#define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0xa004e0u)
+#define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0xa00460u)
+#define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0xa004e0u)
 #elif defined(MLV2_TARGET_ILCE7M3)
 /* ILCE-7M3 4.04 viewUnified2.so f561a1e5... (E0807, ilce7m3_layout.py). */
 #define HOOK_SET_ROOT         (REF_VIEW_BASE + 0x5828cau)

@@ -1,0 +1,13 @@
+# ILCE-7C FW 2.03 (build 8.2.7.6) im.elf reference layout for SMOD v2 RLC1 relocations.
+# Reference bases match Mod Loader v2 (MLV2_REF_VIEW_BASE = 0x155e6000, MLV2_REF_TESTCMD_BASE = 0x05660000);
+# library RX and RW+BSS extents match the unpacked FW 2.03 ELF PT_LOAD program headers (E0831).
+040b4000-040b6000 r-xp 00000000 fc:0f 2101       /usr/lib/libbackup.so
+040bd000-040be000 rw-p 00009000 fc:0f 2101       /usr/lib/libbackup.so
+05660000-05663000 r-xp 00000000 fc:0f 2201       /usr/lib/libtestcmd.so
+0566a000-0566b000 rw-p 00002000 fc:0f 2201       /usr/lib/libtestcmd.so
+05d18000-07072000 r-xp 00000000 fc:0f 2111       /usr/lib/libObj.so
+07079000-071ac000 rw-p 01359000 fc:0f 2111       /usr/lib/libObj.so
+155e6000-160cc000 r-xp 00000000 fc:0f 2255       /usr/lib/viewUnified2.so
+160d3000-16386000 rw-p 00ae5000 fc:0f 2255       /usr/lib/viewUnified2.so
+16400000-1728d000 r-xp 00000000 fc:0f 2260       /usr/lib/CautionConfig.so
+17295000-174e1000 rw-p 00e8d000 fc:0f 2260       /usr/lib/CautionConfig.so
