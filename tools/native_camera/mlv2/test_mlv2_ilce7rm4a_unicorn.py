@@ -35,6 +35,7 @@ B = Path(sys.argv[1])
 LIB = Path(sys.argv[2])
 VIEW_FILE = (LIB / 'viewUnified2.so').read_bytes()
 TC_FILE = (LIB / 'libtestcmd.so').read_bytes()
+OBJ_FILE = (LIB / 'libObj.so').read_bytes()
 if hashlib.sha256(VIEW_FILE).hexdigest() != L.VIEWUNIFIED2_SHA256 or hashlib.sha256(TC_FILE).hexdigest() != L.TESTCMD_SHA256:
     sys.exit('LIB_DIR is not the ILCE-7RM4A 1.13 build')
 REQ = (B / 'mlv2.req').read_bytes()
@@ -91,7 +92,7 @@ def maps_text(libmpr=True):
 
 
 class Cam:
-    def __init__(self, files, core=CORE, libmpr_in_maps=True):
+    def __init__(self, files, core=CORE, libmpr_in_maps=True, mtl_hooked=False):
         self.files = {'/tmp_bt/mlv2/core.bin': core, '/tmp_bt/mlv2/sd-managed': b'',
                       '/proc/self/maps': maps_text(libmpr_in_maps)}
         self.files.update(files)
@@ -119,6 +120,12 @@ class Cam:
         for page in sorted({(OB + a) & ~0xFFF for a in (EV_NEW, EV_CTOR, EV_PUSH, EV_MGR)}):
             m.mem_map(page, 0x1000)
         m.mem_write(OB + EV_MGR, struct.pack('<I', 0x3E000100))
+        mtl = L.MODS_TAB_LOOK['lookup']                                     # ModsTabLook lookup page, real 1.13 bytes
+        m.mem_map(OB + (mtl & ~0xFFF), 0x1000, uc.UC_PROT_READ | uc.UC_PROT_EXEC)
+        page = bytearray(OBJ_FILE[mtl & ~0xFFF:(mtl & ~0xFFF) + 0x1000])
+        if mtl_hooked:                                                      # SMOD v2 hook at a 2-mod-4 site: nop; ldr.w pc, [pc]
+            page[(mtl & 0xFFF):(mtl & 0xFFF) + 10] = b'\x00\xbf' + JUMP + struct.pack('<I', 0x3E000801)
+        m.mem_write(OB + (mtl & ~0xFFF), bytes(page))
         self.mpr_site = bytes(range(12))                                    # stands for the 12 capture-site bytes
         m.mem_map(MPR + (CON_PUT & ~0xFFF), 0x1000, uc.UC_PROT_READ | uc.UC_PROT_EXEC)
         m.mem_write(MPR + CON_PUT, self.mpr_site)
@@ -359,7 +366,7 @@ check(cam.u32(cam.root + 8) == 7 and cam.u32(cam.u32(cam.root + 4) + 24) != 0, '
 log = cam.log()
 check('core_load' in log and f'core_init {CTX_VERSION:08x}' in log,
       f'shim loaded core.bin and core_init ran (CTX {CTX_VERSION})')
-check('tab_icon_tab6' in log, 'no ModsTabLook on 1.13: tab uses the 6th tab icon')
+check('tab_icon_tab6' in log and 'tab_icon_mtl' not in log, 'stock ModsTabLook lookup: tab uses the 6th tab icon')
 check(cam.u32(VB + L.V1_ANCHOR['offset']) == 0x444F4D53 and cam.u32(VB + L.V1_ANCHOR['offset'] + 4) != 0,
       'fresh install wrote the anchor block at the end of .bss (+0xc3691c)')
 
@@ -488,6 +495,12 @@ cam4.texts.clear()
 cam4.call(VB + OI, MENU, cam4.leaf(0))                                     # < Back
 check(any(t == 'Mods' for o, t in cam4.texts if o == TITLE) and cam4.native_refresh == 2, 'Back returns to the Mods list')
 
+# ---- 10. ModsTabLook hook present at libObj.so + 0x85fbde: the core serves the MODS tab artwork ----
+cam5 = Cam({'/tmp_bt/mods/TestMod.mod': TESTMOD}, mtl_hooked=True)
+set_root_resume(cam5)
+cam5.call(VB + SR_FN, MENU, cam5.root)
+check('tab_icon_mtl' in cam5.log() and 'tab_icon_tab6' not in cam5.log(),
+      'ModsTabLook hook at libObj.so + 0x85fbde (live base): core logs tab_icon_mtl')
 print('core log:', cam.log().replace('\n', ' | '))
 print('RESULT', 'FAIL' if fails else 'PASS', len(fails))
 sys.exit(1 if fails else 0)

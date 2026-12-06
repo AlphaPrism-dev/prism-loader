@@ -251,8 +251,13 @@ static int node_int_prop(Node *n, int32_t prop, int32_t *out) {
  * ILCE-6400 2.00 public updater build 8.2.5.7 the lookup sits 0x70 later (MTL_HOOK_ADDR_FW200). */
 static int mtl_present(void) {
 #if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_A7C_203) || \
-    defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10) || defined(MLV2_TARGET_ILCE7RM4A)
+    defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10)
     return 0;   /* a6100/a7c have no v1 ModsTabLook hook; always use the sixth tab's icon */
+#elif defined(MLV2_TARGET_ILCE7RM4A)   /* ModsTabLook */
+    /* ILCE-7RM4A 1.13: the 8.2.5.7 lookup at libObj.so + 0x85fbde (ModsTabLook --target ilce_7rm4a, E0829).
+     * The SMOD v2 hook writes ldr.w pc, [pc] there. */
+    if (!core_libobj_ok) return 0;
+    return *(volatile uint32_t *)(REF_LIBOBJ_BASE + 0x85fbdeu + 2u + core_libobj_bias) == 0xf000f8dfu;
 #else
     if (!core_libobj_ok) return 0;
     if (*(volatile uint32_t *)(MTL_HOOK_ADDR + 2u + core_libobj_bias) == 0xf000f8dfu) return 1;

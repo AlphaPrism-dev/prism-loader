@@ -96,6 +96,12 @@ LIBOBJ_EVENTS = {
 }
 KEY_MENU_EVENT = 0x15010102
 
+# ModsTabLook (E0522) alcor index lookup in libObj.so [C]: the ILCE-6400 2.00 (8.2.5.7) code at +0x79d526,
+# byte-identical from -0x30 to +0x60, sits at +0x85fbde; 'original' is what the SMOD v2 hook replaces, its bl
+# reaches 'call', the trampoline resumes at 'resume' (E0829).
+MODS_TAB_LOOK = {'lookup': 0x85FBDE, 'call': 0x85FBAE, 'resume': 0x85FBEA, 'a6400_8257': 0x79D526,
+                 'original': bytes.fromhex('f8b500af0d460446fff7e2ff')}
+
 RECT_PREFIX = bytes.fromhex(
     '110000005b004200670000005b004200bd0000005b004200'
     '130100005b004200690100005b004200bf0100005b004200')
@@ -210,6 +216,12 @@ def verify_libobj(image: bytes) -> dict:
                 bss = elf.section('.bss')
                 if not bss.sh_addr <= s.address < bss.sh_addr + bss.sh_size:
                     raise LayoutMismatch(f'{name}: {row["symbol"]} is not in .bss')
+    mtl = MODS_TAB_LOOK
+    at = mtl['lookup']
+    if image[at:at + 12] != mtl['original'] or image.count(mtl['original']) != 1:
+        raise LayoutMismatch('ModsTabLook lookup bytes are not unique at +0x85fbde')
+    if thumb_bl_target(image, at + 8, 0) != mtl['call'] | 1:
+        raise LayoutMismatch('ModsTabLook lookup does not call +0x85fbae')
     return dict(LIBOBJ_EVENTS)
 
 
