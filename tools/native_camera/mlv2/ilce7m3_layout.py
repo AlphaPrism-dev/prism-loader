@@ -76,7 +76,7 @@ LIBOBJ_EVENTS = {
     'event_push': {'a7m3': 0x00863F89, 'symbol': '_ZN12EventManager4pushEP5Eventb', 'kind': 'thumb'},
     'event_mgr':  {'a7m3': 0x013288B8, 'symbol': 'g_pEvtMgr', 'kind': 'bss_direct'},
 }
-KEY_MENU_EVENT = 0x15010102
+KEY_MENU_EVENT = 0x15010112
 # PAS_MenuListTab refresh(menu) [C]: binding 0x582660, tab bar 0x582c90, rows 0x582a20 (the refresh hook),
 # then 0x582f30; its address is the vtable word at 0x8cd644. The ILCE-6400 equivalent is 0x5ac110.
 MENU_REFRESH = 0x58308C
@@ -128,6 +128,8 @@ def verify(image: bytes, expect_sha256: str | None = VIEWUNIFIED2_SHA256) -> dic
         out[name] = {'offset': row['a7m3'], 'symbol': row['symbol']}
     if image[MENU_REFRESH_VTABLE_SLOT:MENU_REFRESH_VTABLE_SLOT + 4] != (MENU_REFRESH | 1).to_bytes(4, 'little'):
         raise LayoutMismatch('menu refresh is not the PAS_MenuListTab vtable entry')
+    if image.count((KEY_MENU_EVENT - 2).to_bytes(4, 'little')) < 1:
+        raise LayoutMismatch('MENU key event base not present in viewUnified2.so')
     out['MENU_REFRESH'] = {'offset': MENU_REFRESH}
     prefixes = [row['prefix_off'] for row in RECT_TABLES.values()]
     if _occurrences(image, RECT_PREFIX) != prefixes:
@@ -150,8 +152,7 @@ def verify_testcmd(image: bytes) -> dict:
 def verify_libobj(image: bytes) -> dict:
     if hashlib.sha256(image).hexdigest() != LIBOBJ_SHA256:
         raise LayoutMismatch('libObj.so is not the ILCE-7M3 4.04 build')
-    if image.count(KEY_MENU_EVENT.to_bytes(4, 'little')) < 1:
-        raise LayoutMismatch('MENU key event id not present')
+    # KEY_MENU_EVENT base (0x15010110) lives in viewUnified2.so; verified in verify().
     return dict(LIBOBJ_EVENTS)
 
 

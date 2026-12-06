@@ -388,8 +388,8 @@ if ACTION and OPTIONS:
     r0 = cam4.call(VB + OI, MENU, cam4.leaf(1))
     check(r0 == 0 and hlog() == 'HELLO_ACTION run\n' and 'action_close' in cam4.log() and
           'action_close_unavailable' not in cam4.log(), 'action press: run() and the MENU key is posted')
-    check(cam4.events == [('new', 16), ('ctor', 0x3E000200, 0x15010102, 4, 1), ('push', 0x3E000100, 0x3E000200, 1)],
-          f'MENU event: operator new(16), Event(0x15010102, 4, 1), push(g_pEvtMgr, ev, 1) ({cam4.events})')
+    check(cam4.events == [('new', 16), ('ctor', 0x3E000200, 0x15010112, 4, 1), ('push', 0x3E000100, 0x3E000200, 1)],
+          f'MENU event: operator new(16), Event(0x15010112, 4, 1), push(g_pEvtMgr, ev, 1) ({cam4.events})')
     check((ROWS + STRIDE + VALUE, 'Active') in cam4.texts, 'running action shows "Active"')
     cam4.call(VB + OI, MENU, cam4.leaf(1))
     check(hlog().endswith('HELLO_ACTION stop\n') and len(cam4.events) == 3, 'second press stops it; no second MENU key')
