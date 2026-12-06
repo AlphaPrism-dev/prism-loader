@@ -179,8 +179,13 @@ typedef struct ShimState {
     uint32_t layout_magic;                 /* MLV2_LAYOUT_MAGIC */
     uint32_t view_bias;                    /* viewUnified2.so */
     uint32_t testcmd_bias;                 /* libtestcmd.so (the shim cave) */
+    /* UI extension ABI 1 (zero in states created by older cores; ShimState is a full 4 KiB page). */
+    uint32_t ui_api_magic;                 /* MLV2_UI_API_MAGIC */
+    void    *ui_api;                       /* MlUiApi * published by core_init */
 } ShimState;
 #define MLV2_LAYOUT_MAGIC     0x3159414cu   /* "LAY1" */
+#define MLV2_UI_API_MAGIC     0x31304955u   /* "UI01" */
+#define MLV2_UI_API_VER       1u
 
 /* ---- SMOD file formats ---- */
 #define SMOD_MAGIC            0x444f4d53u   /* "SMOD" */
@@ -308,5 +313,39 @@ _Static_assert(sizeof(SmodV1Hook) == 40 && sizeof(SmodV2Hook) == 40, "SMOD hook 
 _Static_assert(sizeof(SmodSubmenuHeader) == 12 && sizeof(SmodSubmenuItem) == 136, "SMNU layout");
 _Static_assert(sizeof(SmodTargetHeader) == 16 && sizeof(SmodTargetEntry) == 12, "TGT1 header size");
 _Static_assert(sizeof(SmodTargetHook) == 64 && sizeof(SmodTargetWord) == 32, "TGT1 record size");
+
+/* ---- UI extension ABI (ModsUI overlay <-> mlv2 core) ---- */
+typedef struct {
+    char     name[32];
+    char     folder[24];
+    char     status_text[20];
+    uint8_t  enabled;
+    uint8_t  invalid;
+    uint8_t  stale;
+    uint8_t  flags;
+    uint8_t  sub_count;
+    uint8_t  is_action;
+    uint8_t  has_off;
+    uint8_t  pad;
+    uint8_t  sub_vals[SMOD_SUBMENU_MAX_ITEMS];
+    SmodSubmenuItem sub_items[SMOD_SUBMENU_MAX_ITEMS];
+} MlUiModInfo;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    volatile uint32_t on_mods_tab;      /* 1 while Sony's menu is on tab 7 (Mods) */
+    volatile uint32_t enter_seq;        /* incremented each time tab 7 is entered or refreshed */
+    volatile uint32_t menu_ptr;         /* current PAS_MenuListTab * */
+    volatile uint32_t ui_active;        /* set to 1 by ModsUI while it owns the area below tab bar */
+    volatile uint32_t mod_count;
+    volatile uint32_t folder_count;
+    char     folder_names[4][24];
+    int  (*get_mod)(uint32_t idx, MlUiModInfo *out);
+    int  (*toggle_mod)(uint32_t idx);
+    int  (*set_sub_val)(uint32_t idx, uint32_t sub_idx, uint8_t val);
+    int  (*post_menu_key)(void);
+    void (*force_stock_refresh)(void);
+} MlUiApi;
 
 #endif
