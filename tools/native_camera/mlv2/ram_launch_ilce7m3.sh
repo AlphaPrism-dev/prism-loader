@@ -138,13 +138,20 @@ done
 echo "A7M3_RAM_READY im_pid=$im_pid"
 
 card_tries=120
+card_wait_logged=0
 while :; do
     rc=0
     run_tmo "$reader" || rc=$?
     if [ "$rc" -eq 0 ]; then break; fi
-    if [ "$rc" -ne 3 ] || [ "$card_tries" -le 0 ]; then
+    if [ "$card_tries" -le 0 ] || { [ "$rc" -ne 1 ] && [ "$rc" -ne 3 ] && [ "$rc" -ne 124 ]; }; then
         echo "A7M3_RAM_PACKAGE_UNAVAILABLE rc=$rc"
+        "$bb" ls -la /dev/mmc* 2>&1 || true
+        "$bb" cat /proc/partitions 2>&1 || true
         exit 0
+    fi
+    if [ "$card_wait_logged" -eq 0 ]; then
+        echo "A7M3_RAM_CARD_WAIT rc=$rc"
+        card_wait_logged=1
     fi
     card_tries=$((card_tries - 1))
     "$bb" sleep 1

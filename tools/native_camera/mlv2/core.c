@@ -196,6 +196,23 @@ static Ctx *ctx_get(void) {
     return (c && c->magic == CTX_MAGIC) ? c : 0;
 }
 
+static MlUiApi *ui_api_get(void) {
+    if (!core_slot) return 0;
+    ShimState *s = *(ShimState *volatile *)core_slot;
+    if (!s || s->magic != MLV2_SHIM_MAGIC || s->ui_api_magic != MLV2_UI_API_MAGIC) return 0;
+    MlUiApi *api = (MlUiApi *)s->ui_api;
+    return (api && api->magic == MLV2_UI_API_MAGIC) ? api : 0;
+}
+
+static void ui_api_sync(const Ctx *c) {
+    MlUiApi *api = ui_api_get();
+    if (!api || !c) return;
+    api->mod_count = c->mod_count;
+    api->folder_count = c->folder_count;
+    for (uint32_t i = 0; i < MAX_FOLDERS; i++)
+        ml_memcpy(api->folder_names[i], c->folder_names[i], 24u);
+}
+
 /* ---------------- fake menu node vtable entries ---------------- */
 static int node_ret0(void) { return 0; }
 static int node_ret1(void) { return 1; }
@@ -1286,6 +1303,12 @@ static void core_after_refresh(uint32_t menu) {
         c->orig_root->child_count = 7;
     }
     if (!menu || *(volatile uint32_t *)(menu + MLV2_MENU_TAB) != 7u) {
+        MlUiApi *api = ui_api_get();
+        if (api) {
+            api->on_mods_tab = 0u;
+            api->menu_ptr = menu;
+            ui_api_sync(c);
+        }
         if (c->sub_mod >= 0) {
             c->sub_mod = -1;
             build_tree(c);
@@ -1293,6 +1316,15 @@ static void core_after_refresh(uint32_t menu) {
         return;
     }
     refresh_rows(c, menu, 0);
+    {
+        MlUiApi *api = ui_api_get();
+        if (api) {
+            api->menu_ptr = menu;
+            ui_api_sync(c);
+            api->on_mods_tab = 1u;
+            api->enter_seq++;
+        }
+    }
 }
 
 /* ---------------- loading and toggling ---------------- */
@@ -1739,6 +1771,84 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
     return 0;
 }
 
+/* ---------------- UI extension callbacks (ModsUI overlay) ---------------- */
+static int ui_get_mod(uint32_t idx, MlUiModInfo *out) {
+    Ctx *c = ctx_get();
+    if (!c || !out || idx >= c->mod_count) return -1;
+    const Mod *m = &c->mods[idx];
+    ml_memset(out, 0, sizeof(*out));
+    ml_memcpy(out->name, m->name, sizeof(out->name));
+    ml_memcpy(out->folder, m->folder, sizeof(out->folder));
+    const char *st = state_text(m);
+    uint32_t k = 0;
+    while (st[k] && k < sizeof(out->status_text) - 1u) { out->status_text[k] = st[k]; k++; }
+    out->status_text[k] = 0;
+    out->enabled = m->enabled;
+    out->invalid = (uint8_t)(m->invalid || (m->enabled && !m->present));
+    out->stale = m->stale;
+    out->flags = m->flags;
+    out->sub_count = has_submenu(m) ? m->sub_count : 0u;
+    out->is_action = (uint8_t)(is_action(m) ? 1u : 0u);
+    out->has_off = (uint8_t)(m->off_off ? 1u : 0u);
+    for (uint32_t i = 0; i < out->sub_count && i < SMOD_SUBMENU_MAX_ITEMS; i++) {
+        out->sub_vals[i] = m->sub_vals[i];
+        ml_memcpy(&out->sub_items[i], &m->sub_items[i], sizeof(SmodSubmenuItem));
+    }
+    return 0;
+}
+
+static int ui_toggle_mod(uint32_t idx) {
+    Ctx *c = ctx_get();
+    if (!c || idx >= c->mod_count) return -1;
+    if (sd_disabled(c)) return -2;
+    Mod *m = &c->mods[idx];
+    if (!m->enabled && m->folder[0]) {
+        for (uint32_t i = 0; i < c->mod_count; i++)
+            if (&c->mods[i] != m && c->mods[i].enabled && !ml_strcmp(c->mods[i].folder, m->folder))
+                toggle(&c->mods[i]);
+    }
+    int was_on = m->enabled;
+    if (is_action(m) && !m->off_off && was_on) {
+        if (m->kind == KIND_V2 && m->on_off) call_entry(m->addr + m->on_off, 1);
+        ml_log(post_menu_key() ? "action_close" : "action_close_unavailable", m->addr);
+    } else {
+        toggle(m);
+        if (is_action(m) && !was_on && m->enabled)
+            ml_log(post_menu_key() ? "action_close" : "action_close_unavailable", m->addr);
+    }
+    ui_api_sync(c);
+    if (m->invalid) return -1;
+    return m->enabled ? 1 : 0;
+}
+
+static int ui_set_sub_val(uint32_t idx, uint32_t sub_idx, uint8_t val) {
+    Ctx *c = ctx_get();
+    if (!c || idx >= c->mod_count) return -1;
+    Mod *m = &c->mods[idx];
+    if (!has_submenu(m) || sub_idx >= m->sub_count) return -1;
+    if (val >= m->sub_items[sub_idx].opt_count) val = 0u;
+    m->sub_vals[sub_idx] = val;
+    if (m->enabled && m->kind == KIND_V2 && m->addr) {
+        sync_sub_config(m);
+        if (m->sub_cfg_off) call_entry(m->addr + m->sub_cfg_off, 2);
+        ml_log("mod_cfg", ((uint32_t)sub_idx << 8) | val);
+    }
+    return (int)val;
+}
+
+static int ui_post_menu_key(void) {
+    return post_menu_key();
+}
+
+static void ui_force_stock_refresh(void) {
+    Ctx *c = ctx_get();
+    if (!c || !c->last_menu) return;
+    refresh_rows(c, c->last_menu, 1);
+#ifndef MLV2_NO_MENU_REFRESH
+    ((void (*)(uint32_t, uint32_t))VIEW(MLV2_MENU_REFRESH))(c->last_menu, 0u);
+#endif
+}
+
 /* ---------------- init / takeover / upgrade ---------------- */
 static void import_v1(Ctx *c) {
     volatile uint32_t *anchor = (volatile uint32_t *)VIEW(MLV2_V1_ANCHOR);
@@ -1876,6 +1986,25 @@ int core_init(ShimState *s) {
     s->before_set_root = core_before_set_root;
     s->after_refresh = core_after_refresh;
     s->before_enter = core_before_enter;
+    {
+        MlUiApi *api = (s->ui_api_magic == MLV2_UI_API_MAGIC) ? (MlUiApi *)s->ui_api : 0;
+        if (!api) {
+            api = (MlUiApi *)ml_mmap_rwx(4096u);
+            if (api) ml_memset(api, 0, sizeof(*api));
+        }
+        if (api) {
+            api->magic = MLV2_UI_API_MAGIC;
+            api->version = MLV2_UI_API_VER;
+            api->get_mod = ui_get_mod;
+            api->toggle_mod = ui_toggle_mod;
+            api->set_sub_val = ui_set_sub_val;
+            api->post_menu_key = ui_post_menu_key;
+            api->force_stock_refresh = ui_force_stock_refresh;
+            s->ui_api = api;
+            s->ui_api_magic = MLV2_UI_API_MAGIC;
+            ui_api_sync(c);
+        }
+    }
     ml_log("core_init", CTX_VERSION);
     if (core_view_bias) ml_log("core_view_bias", core_view_bias);
     {
