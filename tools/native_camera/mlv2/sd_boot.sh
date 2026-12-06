@@ -62,6 +62,9 @@ owns_mods=1
 for f in *.mod *.rle sabin grain; do
     if [ -e "$f" ]; then "$bb" mv "$f" "$mods/"; fi
 done
+if ! "$bb" timeout -t 8 "$reader" --mods; then
+    echo MLV2_SD_MODS_SKIPPED
+fi
 "$bb" timeout -t 8 "$reader" --present
 : > sd-managed
 guard_started=1

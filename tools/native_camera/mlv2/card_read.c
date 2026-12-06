@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -47,6 +48,7 @@ static inline long sc5(long n, long a, long b, long c, long d, long e) {
 static int sys_open(const char *p, int f, int m) { return (int)sc3(5, (long)p, f, m); }
 static int sys_close(int fd) { return (int)sc1(6, fd); }
 static int sys_unlink(const char *p) { return (int)sc1(10, (long)p); }
+static int sys_rename(const char *o, const char *n) { return (int)sc2(38, (long)o, (long)n); }
 static ssize_t sys_read(int fd, void *b, unsigned n) { return (ssize_t)sc3(3, fd, (long)b, n); }
 static ssize_t sys_write(int fd, const void *b, unsigned n) { return (ssize_t)sc3(4, fd, (long)b, n); }
 static int sys_fstat64(int fd, struct stat64 *st) { return (int)sc2(197, fd, (long)st); }
@@ -67,10 +69,16 @@ static int sys_pread512(int fd, void *out, uint64_t off, unsigned size) {
 #define SECTOR          512u
 #define IO_CHUNK        4096u
 #define MAX_ARCHIVE     (4u * 1024u * 1024u)
+#define MAX_MOD_FILES   32u
+#define MAX_MOD_FILE    (512u * 1024u)
+#define MAX_MOD_TOTAL   (2u * 1024u * 1024u)
 #define FAT32_EOC       0x0ffffff8u
 #define EXFAT_EOC       0xfffffff8u
 #ifndef STAGE
 #define STAGE "/tmp_bt/mlv2"
+#endif
+#ifndef MODS_DIR
+#define MODS_DIR "/tmp_bt/mods"
 #endif
 
 struct fs_info {
@@ -91,8 +99,14 @@ struct entry {
     unsigned no_fat_chain;
 };
 
+struct mod_entry {
+    char name[64];
+    struct entry item;
+};
+
 static unsigned char io_buf[IO_CHUNK];
 static unsigned char sec_buf[SECTOR];
+static struct mod_entry mod_entries[MAX_MOD_FILES];
 
 static void zero_mem(void *p, unsigned n) {
     unsigned char *b = (unsigned char *)p;
@@ -338,6 +352,177 @@ static int find_entry(int fd, const struct fs_info *fs, const char *wanted, stru
     return fs->is_exfat ? find_exfat(fd, fs, wanted, match) : find_fat32(fd, fs, wanted, match);
 }
 
+static unsigned cstr_len(const char *s) {
+    unsigned n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+static int valid_mod_name(const char *name) {
+    unsigned len = cstr_len(name);
+    if (len < 5u || len > 63u || name[0] == '.') return 0;
+    for (unsigned i = 0; i < len; i++) {
+        char c = name[i];
+        int ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                 (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok) return 0;
+        if (c == '.' && name[i + 1] == '.') return 0;
+    }
+    return streq_ci(name + len - 4u, ".mod") || streq_ci(name + len - 4u, ".rle");
+}
+
+static void record_mod_entry(const char *name, uint32_t cluster, uint32_t bytes,
+                             unsigned is_dir, unsigned no_fat_chain, unsigned *count) {
+    if (is_dir || !bytes || bytes > MAX_MOD_FILE || *count >= MAX_MOD_FILES || !valid_mod_name(name))
+        return;
+    struct mod_entry *m = &mod_entries[*count];
+    unsigned i = 0;
+    while (name[i] && i < sizeof(m->name) - 1u) {
+        m->name[i] = name[i];
+        i++;
+    }
+    m->name[i] = 0;
+    m->item.cluster = cluster;
+    m->item.bytes = bytes;
+    m->item.directory = 0;
+    m->item.no_fat_chain = no_fat_chain;
+    (*count)++;
+}
+
+static int scan_mods_fat32(int fd, const struct fs_info *fs, struct entry dir, unsigned *count) {
+    char lfn[66];
+    zero_mem(lfn, sizeof(lfn));
+    unsigned remaining = 0, sequence = 0;
+    unsigned char checksum = 0;
+    static const unsigned offsets[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+    uint32_t cluster = dir.cluster;
+    unsigned secs_seen = 0;
+    while (cluster < FAT32_EOC && secs_seen < 256u) {
+        if (!valid_cluster(fs, cluster)) return -1;
+        uint32_t base_lba = cluster_lba(fs, cluster);
+        for (uint32_t s = 0; s < fs->spc && secs_seen < 256u; s++, secs_seen++) {
+            if (read_sectors(fd, sec_buf, base_lba + s, 1, fs->total_sectors)) return -1;
+            for (unsigned off = 0; off < SECTOR; off += 32u) {
+                const unsigned char *e = sec_buf + off;
+                if (!e[0]) return 0;
+                if (e[0] == 0xe5u) { sequence = 0; continue; }
+                if (e[11] == 15u) {
+                    unsigned order = e[0] & 31u;
+                    if (e[0] & 64u) {
+                        sequence = remaining = order <= 5u ? order : 0u;
+                        checksum = e[13];
+                        zero_mem(lfn, sizeof(lfn));
+                    }
+                    if (!order || order != remaining || e[13] != checksum) { sequence = 0; continue; }
+                    for (unsigned i = 0; i < 13u; i++) {
+                        uint32_t c = le16(e + offsets[i]);
+                        lfn[(order - 1u) * 13u + i] = c == 0xffffu ? 0 : c <= 127u ? (char)c : '?';
+                    }
+                    remaining--;
+                    continue;
+                }
+                unsigned char actual = 0;
+                for (unsigned i = 0; i < 11u; i++)
+                    actual = (unsigned char)(((actual & 1u ? 128u : 0u) | (actual >> 1)) + e[i]);
+                char short_name[13];
+                unsigned n = 0;
+                for (unsigned i = 0; i < 8u && e[i] != ' '; i++) short_name[n++] = (char)e[i];
+                if (e[8] != ' ') {
+                    short_name[n++] = '.';
+                    for (unsigned i = 8u; i < 11u && e[i] != ' '; i++) short_name[n++] = (char)e[i];
+                }
+                short_name[n] = 0;
+                const char *name = (sequence && !remaining && actual == checksum) ? lfn : short_name;
+                sequence = 0;
+                if (!(e[11] & 8u)) {
+                    record_mod_entry(name, (le16(e + 20) << 16) | le16(e + 26),
+                                     le32(e + 28), !!(e[11] & 16u), 0, count);
+                }
+            }
+        }
+        if (next_cluster(fd, fs, &cluster)) return -1;
+    }
+    return cluster >= FAT32_EOC ? 0 : -1;
+}
+
+static int scan_mods_exfat(int fd, const struct fs_info *fs, struct entry dir, unsigned *count) {
+    uint32_t cluster = dir.cluster;
+    uint32_t bytes_left = dir.bytes;
+    uint32_t clu_bytes = fs->spc * SECTOR;
+    unsigned secs_seen = 0;
+    unsigned state = 0, sec_rem = 0, name_rem = 0, name_pos = 0, is_dir = 0, no_chain = 0;
+    uint32_t first_clu = 0;
+    uint64_t valid_len = 0, data_len = 0;
+    char name_buf[66];
+    zero_mem(name_buf, sizeof(name_buf));
+
+    while (cluster < EXFAT_EOC && secs_seen < 256u && bytes_left > 0u) {
+        if (!valid_cluster(fs, cluster)) return -1;
+        uint32_t base_lba = cluster_lba(fs, cluster);
+        for (uint32_t s = 0; s < fs->spc && secs_seen < 256u; s++, secs_seen++) {
+            if (read_sectors(fd, sec_buf, base_lba + s, 1, fs->total_sectors)) return -1;
+            for (unsigned off = 0; off < SECTOR; off += 32u) {
+                const unsigned char *e = sec_buf + off;
+                if (!e[0]) return 0;
+                if (!(e[0] & 0x80u)) { state = 0; continue; }
+                if (e[0] == 0x85u) {
+                    sec_rem = e[1];
+                    is_dir = !!(le16(e + 4) & 0x10u);
+                    state = sec_rem >= 2u ? 1u : 0u;
+                    zero_mem(name_buf, sizeof(name_buf));
+                    name_pos = 0;
+                } else if (state == 1u && e[0] == 0xc0u) {
+                    no_chain = !!(e[1] & 2u);
+                    name_rem = e[3];
+                    valid_len = le64(e + 8);
+                    first_clu = le32(e + 20);
+                    data_len = le64(e + 24);
+                    sec_rem--;
+                    state = (name_rem > 0u && name_rem <= 64u && sec_rem > 0u) ? 2u : 0u;
+                } else if (state == 2u && e[0] == 0xc1u) {
+                    for (unsigned i = 0; i < 15u && name_rem > 0u; i++, name_rem--) {
+                        uint32_t ch = le16(e + 2u + i * 2u);
+                        if (name_pos < 64u) name_buf[name_pos++] = (ch > 0u && ch <= 127u) ? (char)ch : '?';
+                    }
+                    sec_rem--;
+                    if (name_rem == 0u) {
+                        name_buf[name_pos] = 0;
+                        state = 0;
+                        if (valid_len <= data_len && valid_len <= 0xffffffffULL) {
+                            record_mod_entry(name_buf, first_clu, (uint32_t)valid_len,
+                                             is_dir, no_chain, count);
+                        }
+                    } else if (sec_rem == 0u) {
+                        state = 0;
+                    }
+                } else {
+                    state = 0;
+                }
+            }
+        }
+        bytes_left = bytes_left > clu_bytes ? (bytes_left - clu_bytes) : 0u;
+        if (!bytes_left) break;
+        if (dir.no_fat_chain) {
+            cluster++;
+        } else if (next_cluster(fd, fs, &cluster)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int join_path(char *dst, unsigned cap, const char *dir, const char *name, const char *suffix) {
+    unsigned dlen = cstr_len(dir), nlen = cstr_len(name), slen = cstr_len(suffix);
+    if (!dlen || dlen + 1u + nlen + slen + 1u > cap) return -1;
+    unsigned p = 0;
+    for (unsigned i = 0; i < dlen; i++) dst[p++] = dir[i];
+    if (dst[p - 1] != '/') dst[p++] = '/';
+    for (unsigned i = 0; i < nlen; i++) dst[p++] = name[i];
+    for (unsigned i = 0; i < slen; i++) dst[p++] = suffix[i];
+    dst[p] = 0;
+    return 0;
+}
+
 static int write_all(int fd, const unsigned char *buf, unsigned len) {
     unsigned off = 0;
     while (off < len) {
@@ -415,17 +600,56 @@ static int package_ok(int fd, struct fs_info *fs, struct entry *archive) {
     return 0;
 }
 
+static int extract_mods(int fd, const struct fs_info *fs, const char *mods_dir) {
+    struct entry dir;
+    int rc = find_entry(fd, fs, "mods", &dir);
+    if (rc == 0) return 0;
+    if (rc < 0 || !dir.directory) return -1;
+    unsigned count = 0;
+    if (fs->is_exfat ? scan_mods_exfat(fd, fs, dir, &count) : scan_mods_fat32(fd, fs, dir, &count))
+        return -1;
+    uint32_t total_bytes = 0;
+    char final_path[256], tmp_path[256];
+    for (unsigned i = 0; i < count; i++) {
+        if (mod_entries[i].item.bytes > MAX_MOD_TOTAL - total_bytes) return -1;
+        if (join_path(final_path, sizeof(final_path), mods_dir, mod_entries[i].name, "") ||
+            join_path(tmp_path, sizeof(tmp_path), mods_dir, mod_entries[i].name, ".tmp"))
+            return -1;
+#ifdef MLV2_BARE_ARM
+        sys_unlink(tmp_path);
+        if (extract_archive(fd, fs, mod_entries[i].item, tmp_path)) return -1;
+        if (sys_rename(tmp_path, final_path)) {
+            sys_unlink(tmp_path);
+            return -1;
+        }
+#else
+        unlink(tmp_path);
+        if (extract_archive(fd, fs, mod_entries[i].item, tmp_path)) return -1;
+        if (rename(tmp_path, final_path)) {
+            unlink(tmp_path);
+            return -1;
+        }
+#endif
+        total_bytes += mod_entries[i].item.bytes;
+    }
+    return 0;
+}
+
 int card_read_main(int argc, char **argv) {
     int presence_only = argc == 2 && streq_exact(argv[1], "--present");
-    if (argc != 1 && !presence_only) return 2;
+    int mods_only = argc == 2 && streq_exact(argv[1], "--mods");
+    if (argc != 1 && !presence_only && !mods_only) return 2;
 
     const char *dev_path = "/dev/mmca1";
     const char *out_path = STAGE "/card.tar";
+    const char *mods_dir = MODS_DIR;
 #if defined(MLV2_HOST_TEST) && !defined(MLV2_BARE_ARM)
     const char *env_img = getenv("MLV2_CARD_READ_IMAGE");
     const char *env_out = getenv("MLV2_CARD_READ_OUT");
+    const char *env_mods = getenv("MLV2_CARD_READ_MODS_DIR");
     if (env_img && *env_img) dev_path = env_img;
     if (env_out && *env_out) out_path = env_out;
+    if (env_mods && *env_mods) mods_dir = env_mods;
 #endif
 
 #ifdef MLV2_BARE_ARM
@@ -455,8 +679,11 @@ int card_read_main(int argc, char **argv) {
     struct fs_info fs;
     struct entry archive;
     int result = 1;
-    if (blk_ok && !package_ok(fd, &fs, &archive))
-        result = presence_only ? 0 : (extract_archive(fd, &fs, archive, out_path) ? 2 : 0);
+    if (blk_ok && !package_ok(fd, &fs, &archive)) {
+        if (presence_only) result = 0;
+        else if (mods_only) result = extract_mods(fd, &fs, mods_dir) ? 2 : 0;
+        else result = extract_archive(fd, &fs, archive, out_path) ? 2 : 0;
+    }
 #ifdef MLV2_BARE_ARM
     sys_close(fd);
 #else
