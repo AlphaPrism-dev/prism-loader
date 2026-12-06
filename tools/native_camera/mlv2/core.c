@@ -1810,11 +1810,11 @@ static int ui_toggle_mod(uint32_t idx) {
     int was_on = m->enabled;
     if (is_action(m) && !m->off_off && was_on) {
         if (m->kind == KIND_V2 && m->on_off) call_entry(m->addr + m->on_off, 1);
-        ml_log(post_menu_key() ? "action_close" : "action_close_unavailable", m->addr);
+        ml_log(post_menu_key(c) ? "action_close" : "action_close_unavailable", m->addr);
     } else {
         toggle(m);
         if (is_action(m) && !was_on && m->enabled)
-            ml_log(post_menu_key() ? "action_close" : "action_close_unavailable", m->addr);
+            ml_log(post_menu_key(c) ? "action_close" : "action_close_unavailable", m->addr);
     }
     ui_api_sync(c);
     if (m->invalid) return -1;
@@ -1837,7 +1837,8 @@ static int ui_set_sub_val(uint32_t idx, uint32_t sub_idx, uint8_t val) {
 }
 
 static int ui_post_menu_key(void) {
-    return post_menu_key();
+    Ctx *c = ctx_get();
+    return c ? post_menu_key(c) : 0;
 }
 
 static void ui_force_stock_refresh(void) {
