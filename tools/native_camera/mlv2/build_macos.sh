@@ -84,6 +84,12 @@ elif [[ "$TARGET" == "a7c_203" ]]; then
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
     RELOC_VIEW=0x155f6000u
+elif [[ "$TARGET" == "ilce_7m3" ]]; then
+    target_defs=(-DMLV2_TARGET_ILCE7M3=1 -mfpu=vfpv3-d16)
+    SHIM_LD="$D/shim.ld"
+    sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
+    RELOC_SHIM=0x05663800u
+    RELOC_VIEW=0x155f6000u
 elif [[ "$TARGET" == "ilce_6400" ]]; then
     SHIM_LD="$D/shim.ld"
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
@@ -145,13 +151,34 @@ if "$OBJDUMP" -d "$OUT/shim.elf" | grep -qE "<(memcpy|memset|__aeabi_[a-z]*div[a
     echo "Unexpected runtime helper in $OUT/shim.elf" >&2
     exit 1
 fi
-python3 tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
+PY=python3
+if [[ -x "./venv/bin/python" ]]; then
+    PY="./venv/bin/python"
+fi
+"$PY" tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
+
+if [[ "$TARGET" == "ilce_7m3" ]]; then
+    "$CC" "${common[@]}" ${target_defs[@]+"${target_defs[@]}"} -fpie -fvisibility=hidden -c "$D/hello_mod.c" -o "$OUT/hello_mod.o"
+    "$LD" --build-id=none -T "$D/mod_v2.ld" "$OUT/hello_mod.o" -o "$OUT/hello_mod.elf"
+    "$PY" -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello A7M3" \
+        --on hello_life --off hello_life --out "$OUT/HelloA7M3.mod" > /dev/null
+    "$PY" -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello Action" --action \
+        --on hello_action --off hello_action --out "$OUT/HelloAction.mod" > /dev/null
+    "$PY" -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello Options" \
+        --on hello_opts --off hello_opts --bss 8 --submenu-bss-off 0 --submenu-cfg hello_opts_cfg \
+        --submenu-item "Greeting:0:Hi|Hello|Hey" --submenu-item "Repeat:1:1x|2x|3x" \
+        --out "$OUT/HelloOptions.mod" > /dev/null
+    # No address column: offsets such as "d18:" would otherwise read as register d18.
+    for f in "$OUT/shim.elf" "$OUT/core.elf" "$OUT/hello_mod.elf"; do
+        dis=$("$OBJDUMP" -d --no-addresses --no-show-raw-insn "$f")
+        if grep -E $'\t(vld[1-4]|vst[1-4]|vdup|vmov\\.i|vorr|veor|vadd\\.i)|[[:space:],{]q[0-9]+|[[:space:],{]d(1[6-9]|2[0-9]|3[01])\\b' <<< "$dis"; then
+            echo "NEON instruction in $f" >&2
+            exit 1
+        fi
+    done
+fi
 
 if [[ "$WITH_TESTS" -eq 1 ]]; then
-    PY=python3
-    if [[ -x "./venv/bin/python" ]]; then
-        PY="./venv/bin/python"
-    fi
     ZIG="${ZIG_CC:-/opt/homebrew/bin/zig}"
     if [[ ! -x "$ZIG" ]]; then
         ZIG="$(command -v zig || true)"
