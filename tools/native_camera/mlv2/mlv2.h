@@ -271,6 +271,11 @@ typedef struct __attribute__((packed)) {
 #define SMOD_MAX_TARGETS          16u
 #define SMOD_MAX_TARGET_PATCHES   8u
 #define SMOD_TARGET_NO_BSS        0xffffffffu
+/* flags bit 7: mutual-exclusion group trailer ("EXC1", 12 bytes) follows all other trailers:
+ *   SmodExclTrailer: u32 "EXC1", u8 group (1..255), u8 reserved[3], u32 fnv1a_32 of first 8 bytes.
+ * Enabling a mod with group != 0 automatically switches OFF any currently enabled mod in the same group. */
+#define SMOD_V2_FLAG_EXCL         128u
+#define SMOD_EXCL_MAGIC           0x31435845u   /* "EXC1" */
 #define SMOD_RELOC_MAGIC      0x31434c52u   /* "RLC1" */
 #define SMOD_RELOC_MAX_LIBS   8u
 #define SMOD_RELOC_MAX        1024u
@@ -324,12 +329,19 @@ typedef struct __attribute__((packed)) {
     char     lib_name[24];
     uint32_t value;
 } SmodTargetWord;
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint8_t  group;
+    uint8_t  reserved[3];
+    uint32_t fnv1a_32;
+} SmodExclTrailer;
 
 _Static_assert(sizeof(SmodV1Header) == 68 && sizeof(SmodV2Header) == 68, "SMOD header size");
 _Static_assert(sizeof(SmodV1Hook) == 40 && sizeof(SmodV2Hook) == 40, "SMOD hook size");
 _Static_assert(sizeof(SmodSubmenuHeader) == 12 && sizeof(SmodSubmenuItem) == 136, "SMNU layout");
 _Static_assert(sizeof(SmodTargetHeader) == 16 && sizeof(SmodTargetEntry) == 12, "TGT1 header size");
 _Static_assert(sizeof(SmodTargetHook) == 64 && sizeof(SmodTargetWord) == 32, "TGT1 record size");
+_Static_assert(sizeof(SmodExclTrailer) == 12, "EXC1 trailer size");
 
 /* ---- UI extension ABI (ModsUI overlay <-> mlv2 core) ---- */
 typedef struct {
