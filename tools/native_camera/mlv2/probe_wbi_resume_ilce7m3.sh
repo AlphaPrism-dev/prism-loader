@@ -1,4 +1,4 @@
-# probe_wbi_resume_ilce7m3.sh: ILCE-7M3 4.04 read-only check of the persistent loader after a restart (MIT).
+# probe_wbi_resume_ilce7m3.sh: ILCE-7M3 4.04 read-only check of the boot kind and the persistent loader after a restart (MIT).
 # Runs from memory (sh -c) through the E0811 Jiritsu RAM route; see docs/evidence/0866 (E0866).
 # Question: did ld.so preload /setting/mlv2/lib/hook.so into im.elf, and did boot.sh start?
 # Reads only /proc, /etc, /setting listings, dmesg. Writes nothing persistent: report in /tmp_bt/persist (tmpfs).
