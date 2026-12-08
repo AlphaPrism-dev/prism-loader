@@ -38,9 +38,11 @@ FLAG_AUTO_ON = 8
 FLAG_ACTION = 16   # command item: press starts it and closes the menu (no ON/OFF switch)
 FLAG_SUBMENU = 32  # nested submenu item: SMNU trailer defines configurable options
 FLAG_TARGETS = 64  # multi-target descriptor table: TGT1 trailer selects hooks/words by ORIL
+FLAG_EXCL = 128    # mutual-exclusion group: EXC1 trailer auto-disables conflicting active mods
 RELOC_MAGIC = 0x31434C52
 SUBMENU_MAGIC = 0x554E4D53
 TARGET_MAGIC = 0x31544754
+EXCL_MAGIC = 0x31435845
 TARGET_NO_BSS = 0xFFFFFFFF
 MAX_TARGETS = 16
 MAX_TARGET_PATCHES = 8
@@ -322,7 +324,11 @@ def main():
                     help="symbol of an embedded data blob whose bytes are never relocated")
     ap.add_argument("--targets-json", type=Path,
                     help="JSON spec for TGT1 multi-target trailer (mutually exclusive with --hook)")
+    ap.add_argument("--excl-group", type=int, default=0,
+                    help="mutual-exclusion group ID (1..255); enabling auto-disables active mods in same group")
     a = ap.parse_args()
+    if not 0 <= a.excl_group <= 255:
+        raise SystemExit("--excl-group must be 0..255")
     if a.action and a.submenu_item:
         raise SystemExit("--action and --submenu-item cannot be combined")
     if a.targets_json and a.hook:
@@ -365,15 +371,19 @@ def main():
         tspec = json.loads(a.targets_json.read_text())
         targets_count = len(tspec.get("targets") or [])
         targets_blob = pack_targets_table(tspec, syms, len(code), a.bss)
+    excl_blob = b""
+    if a.excl_group:
+        excl_hdr = struct.pack("<IB3x", EXCL_MAGIC, a.excl_group)
+        excl_blob = excl_hdr + struct.pack("<I", fnv1a_32(excl_hdr))
     blob = (pack_smod_v2(a.name, code, sym(a.on) if a.on else 0, sym(a.off) if a.off else 0, a.bss, hooks,
                          flags=(FLAG_RELOC if table else 0) | (FLAG_AUTO_ON if a.auto_on else 0) |
                          (FLAG_ACTION if a.action else 0) | (FLAG_SUBMENU if submenu_blob else 0) |
-                         (FLAG_TARGETS if targets_blob else 0))
-            + table + submenu_blob + targets_blob)
+                         (FLAG_TARGETS if targets_blob else 0) | (FLAG_EXCL if excl_blob else 0))
+            + table + submenu_blob + targets_blob + excl_blob)
     a.out.write_bytes(blob)
     info = {"name": a.name, "file": str(a.out), "code_bytes": len(code), "hooks": len(hooks),
-            "submenu_items": len(a.submenu_item), "targets": targets_count, "size": len(blob),
-            "sha256": hashlib.sha256(blob).hexdigest()}
+            "submenu_items": len(a.submenu_item), "targets": targets_count, "excl_group": a.excl_group,
+            "size": len(blob), "sha256": hashlib.sha256(blob).hexdigest()}
     if table:
         info.update(reloc_libs=libs, reloc_words=report)
     if a.reloc_layout:
