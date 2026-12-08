@@ -65,6 +65,7 @@ cleanup() {
     else
         if [ "$owns_mods" -eq 1 ]; then
             "$bb" rm -f "$mods"/*.mod
+            "$bb" rm -rf "$mods/Color"
             "$bb" rmdir "$mods" 2>/dev/null || true
         fi
         "$bb" rm -f "$stage/core.bin" "$stage/sd-managed"
@@ -152,9 +153,13 @@ if [ ! -d "$mods" ]; then
     "$bb" mkdir "$mods"
     owns_mods=1
 fi
+# Colour mods change the same colour pipeline: they go to the "Color" folder, where core.bin keeps at most
+# one of them ON (enabling one switches the others OFF).
 for item in *.mod; do
     [ -f "$item" ] || continue
-    "$bb" mv -f "$item" "$mods/$item"
+    d=$mods
+    case "$item" in Arrivederci.mod|FilmSims3D.mod|RecipeLab.mod) d=$mods/Color; "$bb" mkdir -p "$d" ;; esac
+    "$bb" mv -f "$item" "$d/$item"
 done
 ./guard install mlv2.req
 rc=0
