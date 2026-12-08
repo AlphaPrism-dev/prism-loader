@@ -1,0 +1,15 @@
+# ILCE-6100 FW 1.00 im.elf reference layout for SMOD v2 RLC1 relocations.
+# Reference bases match Mod Loader v2 (MLV2_REF_VIEW_BASE = 0x155e6000, MLV2_REF_TESTCMD_BASE = 0x05660000);
+# library RX and RW+BSS extents match the unpacked FW 1.00 ELF PT_LOAD program headers.
+0401e000-04020000 r-xp 00000000 fc:0f 0000       /usr/lib/libbackup.so
+04027000-04028000 rw-p 00001000 fc:0f 0000       /usr/lib/libbackup.so
+05660000-05663000 r-xp 00000000 fc:0f 0000       /usr/lib/libtestcmd.so
+0566a000-0566b000 rw-p 00002000 fc:0f 0000       /usr/lib/libtestcmd.so
+05671000-0568a000 r-xp 00000000 fc:0f 0000       /usr/lib/libSysDef.so
+05691000-057e8000 rw-p 00018000 fc:0f 0000       /usr/lib/libSysDef.so
+05d18000-0700f000 r-xp 00000000 fc:0f 0000       /usr/lib/libObj.so
+07016000-07144000 rw-p 012f6000 fc:0f 0000       /usr/lib/libObj.so
+155e6000-15e93000 r-xp 00000000 fc:0f 0000       /usr/lib/viewUnified2.so
+15e9b000-16161000 rw-p 008ad000 fc:0f 0000       /usr/lib/viewUnified2.so
+16400000-16ea1000 r-xp 00000000 fc:0f 0000       /usr/lib/CautionConfig.so
+16ea8000-1705e000 rw-p 00aa0000 fc:0f 0000       /usr/lib/CautionConfig.so

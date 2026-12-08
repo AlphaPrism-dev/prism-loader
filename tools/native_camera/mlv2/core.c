@@ -66,7 +66,7 @@ typedef struct {
     uint8_t  sub_vals[SMOD_SUBMENU_MAX_ITEMS];
     uint32_t sub_cfg_off;
     SmodSubmenuItem sub_items[SMOD_SUBMENU_MAX_ITEMS];
-    uint8_t  has_target, tgt_idx, tgt_pad[2];
+    uint8_t  has_target, tgt_idx, excl_group, tgt_pad;
     uint32_t tgt_off, tgt_bss_off;
 } Mod;
 
@@ -512,7 +512,7 @@ static int read_oril_id(Ctx *c) {
 
 /* Parse SMOD_V2_FLAG_TARGETS ("TGT1") trailer at file_off. Returns 1 if well-formed
  * (setting m->invalid=1 if no target matches or a library is unmapped), 0 if corrupt. */
-static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
+static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *next_off) {
     if (m->hook_count != 0u) return 0;
     SmodTargetHeader th;
     if (ml_read(fd, &th, sizeof(th)) != (int)sizeof(th) || th.magic != SMOD_TARGET_MAGIC) return 0;
@@ -520,6 +520,7 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
     if (th.bss_idx_off != SMOD_TARGET_NO_BSS &&
         ((th.bss_idx_off & 3u) || m->extra_size < 4u || th.bss_idx_off > m->extra_size - 4u))
         return 0;
+    uint32_t off = file_off + (uint32_t)sizeof(th);
     uint32_t h = ml_fnv1a((const uint8_t *)&th, sizeof(th));
     int matched_idx = -1;
     uint8_t matched_hooks = 0u;
@@ -528,6 +529,7 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
     for (uint32_t ti = 0; ti < th.target_count; ti++) {
         SmodTargetEntry te;
         if (ml_read(fd, &te, sizeof(te)) != (int)sizeof(te)) return 0;
+        off += (uint32_t)sizeof(te);
         h = ml_fnv1a_more(h, (const uint8_t *)&te, sizeof(te));
         if ((!te.oril_b8 && !te.oril_bc) || te.hook_count > SMOD_MAX_HOOKS ||
             te.patch_count > SMOD_MAX_TARGET_PATCHES)
@@ -537,6 +539,7 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
         for (uint32_t hi = 0; hi < te.hook_count; hi++) {
             SmodTargetHook hk;
             if (ml_read(fd, &hk, sizeof(hk)) != (int)sizeof(hk)) return 0;
+            off += (uint32_t)sizeof(hk);
             h = ml_fnv1a_more(h, (const uint8_t *)&hk, sizeof(hk));
             if (!hk.patch_size || hk.patch_size > SMOD_MAX_PATCH ||
                 (hk.fixup_off != SMOD_V2_NO_FIXUP && (uint32_t)hk.fixup_off + 4u > hk.patch_size))
@@ -547,6 +550,7 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
         for (uint32_t pi = 0; pi < te.patch_count; pi++) {
             SmodTargetWord wp;
             if (ml_read(fd, &wp, sizeof(wp)) != (int)sizeof(wp)) return 0;
+            off += (uint32_t)sizeof(wp);
             h = ml_fnv1a_more(h, (const uint8_t *)&wp, sizeof(wp));
             if ((wp.code_off & 3u) || m->code_size < 4u || wp.code_off > m->code_size - 4u) return 0;
         }
@@ -557,6 +561,8 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
     }
     uint32_t want = 0;
     if (ml_read(fd, &want, 4u) != 4 || want != h) return 0;
+    off += 4u;
+    if (next_off) *next_off = off;
     if (matched_idx < 0) {
         m->invalid = 1u;
         ml_log("tgt_nomatch", have_oril ? c->oril_b8 : 0u);
@@ -583,6 +589,15 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off) {
     m->tgt_idx = (uint8_t)matched_idx;
     m->tgt_off = file_off;
     m->tgt_bss_off = th.bss_idx_off;
+    return 1;
+}
+
+static int excl_parse(int fd, Mod *m) {
+    SmodExclTrailer ex;
+    if (ml_read(fd, &ex, sizeof(ex)) != (int)sizeof(ex)) return 0;
+    if (ex.magic != SMOD_EXCL_MAGIC || !ex.group) return 0;
+    if (ml_fnv1a((const uint8_t *)&ex, 8u) != ex.fnv1a_32) return 0;
+    m->excl_group = ex.group;
     return 1;
 }
 
@@ -738,7 +753,11 @@ static int parse_mod(Ctx *c, const char *path, Mod *m) {
         }
         if (ok && (m->flags & SMOD_V2_FLAG_TARGETS) && trailer_off) {
             ml_lseek(fd, trailer_off);
-            if (!targets_parse(fd, c, m, trailer_off)) ok = 0;
+            if (!targets_parse(fd, c, m, trailer_off, &trailer_off)) ok = 0;
+        }
+        if (ok && (m->flags & SMOD_V2_FLAG_EXCL) && trailer_off) {
+            ml_lseek(fd, trailer_off);
+            if (!excl_parse(fd, m)) ok = 0;
         }
     } else {
         ok = 0;
@@ -1168,7 +1187,13 @@ static const char *state_text_top(const Mod *m) {
 #define ORIL_B8_A6400_8260    0x644f1000u
 #define ORIL_B8_A6400_8257    0x644d3380u
 #endif
+#if defined(MLV2_TARGET_ILCE7M3)
+#define KEY_MENU_EVENT   0x15010112u  /* KEY_TACT_MENU 0x1ab -> base 0x15010110 + 2 (0x15010102 is KEY_TACT_DELETE) */
+#elif defined(MLV2_TARGET_A7C_203)
+#define KEY_MENU_EVENT   0x150100f2u  /* KEY_TACT_MENU 0x1ab -> base 0x150100f0 + 2 */
+#else
 #define KEY_MENU_EVENT   0x15010102u
+#endif
 static int post_menu_key(Ctx *c) {
     if (!core_libobj_ok) return 0;
     uint32_t b = core_libobj_bias;
@@ -1512,6 +1537,16 @@ static void toggle_arg(Mod *m, int on_arg) {
                 m->invalid = 1;
                 return;
             }
+        if (m->excl_group) {
+            Ctx *c = ctx_get();
+            for (uint32_t i = 0; i < c->mod_count; i++) {
+                Mod *o = &c->mods[i];
+                if (o != m && o->enabled && o->excl_group == m->excl_group) {
+                    toggle_arg(o, 0);
+                    if (o->enabled) return;
+                }
+            }
+        }
         int rc = load_code(m);
         if (rc) { ml_log("tgl_err", (uint32_t)rc); if (rc != 3) m->invalid = 1; return; }
         enable_loaded_arg(m, on_arg);

@@ -122,7 +122,13 @@ class Camera:
         self.calls.append(n)
         res = 0
         if n == 5:
-            path = bytes(m.mem_read(a[0], 128)).split(b"\0")[0].decode()
+            raw = bytearray()
+            for off in range(128):
+                b = bytes(m.mem_read(a[0] + off, 1))
+                if b == b"\0":
+                    break
+                raw += b
+            path = raw.decode()
             if path.endswith("mod_loader.log"):
                 res = 99
             elif path == "/dev/mem":

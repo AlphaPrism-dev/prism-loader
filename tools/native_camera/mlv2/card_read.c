@@ -672,8 +672,10 @@ static const char *const why_steps[] = {
 };
 
 /* Candidate card nodes, tried in order. /dev/mmca1 (250:11) is the card partition on the bodies verified so far
- * and in the QEMU machines; on a real ILCE-7M3 4.04 the Slot 1 card is /dev/mmcb1 (250:31, kernel name mmcb30p1)
- * while /dev/mmca1 stays an empty static node whose open() fails with ENXIO. A node is used only if it opens, is
+ * and in the QEMU machines. On a real ILCE-7M3 4.04 (E0866) SLOT 2 (controller mmc0) is /dev/mmca1 (kernel names
+ * mmca10/mmca10p1) and raw reads work, so this reader finds MLV2.TAR there; the Slot 1 card (UHS-II, mmc-pci) is
+ * /dev/mmcb1 (250:31, kernel name mmcb30p1), whose open() or raw reads fail on the bodies tried so far, and with
+ * no card in slot 2 /dev/mmca1 is an empty static node whose open() fails with ENXIO. A node is used only if it opens, is
  * the expected block device and carries MLV2.TAR; status 3 still means "no candidate could be opened". */
 struct card_node { const char *path; unsigned minor; const char *disk; };
 static const struct card_node card_nodes[] = {
