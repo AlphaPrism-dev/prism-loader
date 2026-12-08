@@ -1168,7 +1168,13 @@ static const char *state_text_top(const Mod *m) {
 #define ORIL_B8_A6400_8260    0x644f1000u
 #define ORIL_B8_A6400_8257    0x644d3380u
 #endif
+#if defined(MLV2_TARGET_ILCE7M3)
+#define KEY_MENU_EVENT   0x15010112u  /* KEY_TACT_MENU 0x1ab -> base 0x15010110 + 2 (0x15010102 is KEY_TACT_DELETE) */
+#elif defined(MLV2_TARGET_A7C_203)
+#define KEY_MENU_EVENT   0x150100f2u  /* KEY_TACT_MENU 0x1ab -> base 0x150100f0 + 2 */
+#else
 #define KEY_MENU_EVENT   0x15010102u
+#endif
 static int post_menu_key(Ctx *c) {
     if (!core_libobj_ok) return 0;
     uint32_t b = core_libobj_bias;
