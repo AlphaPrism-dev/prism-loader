@@ -1,4 +1,4 @@
-# Universal Mod Loading Framework (`[WIP]`)
+# alphaprism -- Universal Mod Loading Framework (`[WIP]`)
 
 Specification for a cross-device cold-boot mod loading framework for Sony BIONZ X cameras (targeting `a6000`-like Android-runtime bodies and `a6400`-like non-Android bodies).
 
@@ -6,25 +6,35 @@ Specification for a cross-device cold-boot mod loading framework for Sony BIONZ 
 
 The framework splits boot-time responsibility into three stages so the permanent NAND footprint stays minimal and device-agnostic:
 
-1. **SD ELF Loader (NAND-resident)** — Minimal cold-boot hook + shared core (`sd_elf_loader_core.sh` + small static ELF/note helper). Checks escape hatches, stages and verifies `payload.elf`, tracks boot health, and falls back to `payload.bak.elf` if needed. Knows nothing about mods.
-2. **`payload.elf` (`SD/PRIVATE/SBOOT/payload.elf`)** — Device-specific executable ELF staged into `tmpfs` and started via `execve()`. Handles menu hooks, `boot_safemode`, mod scanning, and per-mod config.
-3. **Mods (`SD/PRIVATE/SMOD/mods/*.mod`)** — SMOD v2 mod binaries and their assets.
+1. **prismboot (NAND-resident)** — Minimal cold-boot hook + shared core (`prismboot.sh` + small static ELF/note helper). Checks escape hatches, keeps a verified run copy of `PAYLOAD.ELF` in `/setting/prism/`, tracks boot health, and falls back to `FALLBACK.ELF` if needed. Knows nothing about mods.
+2. **prismloader (`SD/PRIVATE/PRISM/PAYLOAD.ELF`)** — Device-specific mod loader ELF, run from its `/setting/prism/` copy via `execve()`. Handles menu hooks, safe mode, mod and app scanning, and configuration.
+3. **Mods and apps (`SD/PRIVATE/PRISM/MODS/*.MOD`, `SD/PRIVATE/PRISM/APPS/*.APP`)** — SMOD v2 mod binaries and their assets; launchable apps.
 
 ## Documents
 
-- [0_sd_layout.md](0_sd_layout.md) — `SD/PRIVATE/SBOOT/` layout, companion `.sha256` files, escape hatches, and RW-POSIX vs. RO-raw SD profiles.
-- [1_sd_elf_loader.md](1_sd_elf_loader.md) — Loader behavior, async hook & `LD_PRELOAD` hygiene, `tmpfs` staging, SHA-256 verification, `boot_last` state machine, and environment handoff to `payload.elf`.
-- [2_sd_layout_mods.md](2_sd_layout_mods.md) — `SD/PRIVATE/SMOD/` layout (`config/`, `boot_safemode`, `mods/`, `tools/` proposal).
+Settled (final-ish):
+
+- [0_prismboot_files.md](0_prismboot_files.md) — `SD/PRIVATE/PRISM/` layout, naming and path rules (uppercase 8.3, at most 60 characters), escape hatches, and RW-POSIX vs. RO SD profiles.
+- [1_prismboot.md](1_prismboot.md) — prismboot behavior, async hook & `LD_PRELOAD` hygiene, the `/setting/prism/` run copy, MD5 verification, boot slot and bad-boot counter, target note format, and environment handoff (`PRISM_*`) to `PAYLOAD.ELF`.
+- [2_prismloader_files.md](2_prismloader_files.md) — prismloader: `MODS/`, `APPS/`, `DATA/CONF/` and `SAFEMODE.TXT`.
+
+Work in progress (open questions only, nothing decided; verbose AI-written notes, not proofread):
+
+- [3_prismloader.md](3_prismloader.md) — `[WIP]` prismloader behavior.
+- [4_dotmod_format.md](4_dotmod_format.md) — `[WIP]` the `.MOD` file format (starting from SMOD v2).
+- [5_dotapp_format.md](5_dotapp_format.md) — `[WIP]` the `.APP` file format and app lifecycle.
+- [6_prism_modmanager.md](6_prism_modmanager.md) — `[WIP]` the installer.
 
 ## SD Access Profiles
 
-Because different Sony camera generations expose the SD card differently to Linux, the spec distinguishes two storage profiles:
+Because different Sony camera generations expose the SD card differently to Linux, the spec distinguishes two storage profiles. Both use the same `DATA/` tree (`BOOT/`, `CONF/`); only its root moves:
 
-- **POSIX-RW SD** (e.g. `a6000` via `FuFsys` at `/android/mnt/sdcard`): Linux can read and write `PRIVATE/SBOOT/boot/` directly once mounted (dot-prefixed names are rejected, so everything lives under `PRIVATE/`).
-- **Read-only raw SD** (e.g. `a6400` / non-Android `CXD90045` bodies): RTOS owns SD writes; concurrent Linux write-mounting corrupts FAT/exFAT. Linux reads `PRIVATE/SBOOT/` and `PRIVATE/SMOD/` through a bounded read-only raw FAT32/exFAT reader on `/dev/mmca1` (like `tools/native_camera/mlv2/card_read.c`), while mutable loader state lives in a camera-local writable directory (`/setting/sboot/` for small persistent state, `/tmp_bt/sboot/` for verbose logs).
+- **POSIX-RW SD** (e.g. `a6000` via `FuFsys` at `/android/mnt/sdcard`): Linux reads and writes the card through the stock FAT driver once mounted. `DATA/` is `SD/PRIVATE/PRISM/DATA/`.
+- **Read-only SD** (e.g. `a6400` / non-Android `CXD90045` bodies): RTOS owns SD writes; concurrent Linux write-mounting corrupts FAT/exFAT. Linux reads `SD/PRIVATE/PRISM/` through a read-only block-device driver and read-only mount (planned; Mod Loader v2 uses the raw reader `tools/native_camera/mlv2/card_read.c` today) and never writes to the card. `DATA/` is `/setting/prism/DATA/` on the camera.
 
 ## Open `[WIP]` Items
 
-- Exact `payload.elf` CLI/env/menu contract and `tools/` app lifecycle (`2_sd_layout_mods.md`).
+- Everything in the `[WIP]` documents above.
 - Linking the `a6000` `/setting/env.txt` `LD_PRELOAD` emulator write-up and evidence record once merged.
-- Porting and validating `sd_elf_loader_core.sh` on a second device beyond the initial prototype.
+- Porting and validating `prismboot.sh` on a second device beyond the initial prototype.
+- Checking the a6000 naming/path limits and the cross-folder rename result on hardware (measured on the emulator only, `framework/poc/fat83_probe/`).
