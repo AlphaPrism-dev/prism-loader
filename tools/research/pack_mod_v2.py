@@ -97,23 +97,33 @@ def pack_targets_table(spec: dict, syms: dict[str, int], code_len: int, bss_size
     if bss_idx_off != TARGET_NO_BSS:
         if bss_idx_off < 0 or (bss_idx_off % 4) != 0 or bss_idx_off + 4 > bss_size:
             raise ValueError(f"targets bss_idx_off ({bss_idx_off}) must be 4-aligned inside --bss ({bss_size})")
-    body = bytearray(struct.pack("<IHHII", TARGET_MAGIC, len(targets), 0, bss_idx_off, 0))
-    seen_oril: set[tuple[int, int]] = set()
+    # Entries are built first (header placeholder reserved=0) so the aux appendix offset --
+    # which sits immediately after the table checksum -- is known before the header is sealed.
+    entries = bytearray()
+    seen_oril: dict[tuple[int, int], set[int]] = {}
+    aux_words: list[int] = []
     for ti, tgt in enumerate(targets):
         oril_b8 = int(tgt["oril_b8"], 0) if isinstance(tgt["oril_b8"], str) else int(tgt["oril_b8"])
         oril_bc = int(tgt["oril_bc"], 0) if isinstance(tgt["oril_bc"], str) else int(tgt["oril_bc"])
+        aux_raw = tgt.get("oril_aux", 0)
+        oril_aux = int(aux_raw, 0) if isinstance(aux_raw, str) else int(aux_raw)
         if oril_b8 == 0 and oril_bc == 0:
             raise ValueError(f"target[{ti}] has (0, 0) ORIL signature; wildcard targets are forbidden")
-        if (oril_b8, oril_bc) in seen_oril:
-            raise ValueError(f"target[{ti}] duplicates ORIL signature ({oril_b8:#x}, {oril_bc:#x})")
-        seen_oril.add((oril_b8, oril_bc))
+        prev_auxes = seen_oril.setdefault((oril_b8, oril_bc), set())
+        if prev_auxes and (oril_aux in prev_auxes or oril_aux == 0 or 0 in prev_auxes):
+            raise ValueError(
+                f"target[{ti}] duplicates ORIL signature ({oril_b8:#x}, {oril_bc:#x}) without distinct "
+                "non-zero oril_aux words (ORIL header +0x48; see E9106)"
+            )
+        prev_auxes.add(oril_aux)
+        aux_words.append(oril_aux)
         hooks = tgt.get("hooks") or []
         patches = tgt.get("word_patches") or []
         if len(hooks) > 8:
             raise ValueError(f"target[{ti}] exceeds 8 hooks")
         if len(patches) > MAX_TARGET_PATCHES:
             raise ValueError(f"target[{ti}] exceeds {MAX_TARGET_PATCHES} word_patches")
-        body += struct.pack("<IIBBH", oril_b8, oril_bc, len(hooks), len(patches), 0)
+        entries += struct.pack("<IIBBH", oril_b8, oril_bc, len(hooks), len(patches), 0)
         for hi, hk in enumerate(hooks):
             lib = _pack_lib_name(hk["lib"])
             lib_off = int(hk["offset"], 0) if isinstance(hk["offset"], str) else int(hk["offset"])
@@ -124,7 +134,7 @@ def pack_targets_table(spec: dict, syms: dict[str, int], code_len: int, bss_size
             if handler_sym not in syms or not (syms[handler_sym] & 1):
                 raise ValueError(f"target[{ti}].hooks[{hi}] symbol {handler_sym!r} missing or not Thumb")
             tmpl, fix = thumb_abs_template(lib_off, syms[handler_sym], len(orig))
-            body += struct.pack("<24sIBBH16s16s", lib, lib_off, len(orig), fix, 0,
+            entries += struct.pack("<24sIBBH16s16s", lib, lib_off, len(orig), fix, 0,
                                 orig.ljust(16, b"\x00"), tmpl.ljust(16, b"\x00"))
         for pi, wp in enumerate(patches):
             sym_name = wp["symbol"]
@@ -135,8 +145,20 @@ def pack_targets_table(spec: dict, syms: dict[str, int], code_len: int, bss_size
                 raise ValueError(f"target[{ti}].word_patches[{pi}] offset {code_off:#x} invalid for code_len {code_len}")
             lib = _pack_lib_name(wp.get("lib", "")) if wp.get("lib") else b"\x00" * 24
             val = int(wp["value"], 0) if isinstance(wp["value"], str) else int(wp["value"])
-            body += struct.pack("<I24sI", code_off, lib, val)
+            entries += struct.pack("<I24sI", code_off, lib, val)
+    has_aux = any(aux_words)
+    # Header is 16 bytes; the aux appendix (when any entry carries oril_aux) starts right
+    # after the table checksum. Mods without aux keep reserved=0 and byte-identical output.
+    aux_off = 16 + len(entries) + 4 if has_aux else 0
+    body = bytearray(struct.pack("<IHHII", TARGET_MAGIC, len(targets), 0, bss_idx_off, aux_off))
+    body += entries
     body += struct.pack("<I", fnv1a_32(bytes(body)))
+    if has_aux:
+        appendix = bytearray(struct.pack("<I", len(aux_words)))
+        for aux in aux_words:
+            appendix += struct.pack("<I", aux)
+        appendix += struct.pack("<I", fnv1a_32(bytes(appendix)))
+        body += appendix
     return bytes(body)
 
 

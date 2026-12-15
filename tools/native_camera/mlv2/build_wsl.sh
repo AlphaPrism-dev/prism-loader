@@ -46,7 +46,7 @@ elif [[ "$TARGET" == "a7m3" || "$TARGET" == "a7iii" ]]; then
 elif [[ "$TARGET" == "zve10" || "$TARGET" == "zv-e10" ]]; then
     TARGET="zv_e10"
 fi
-mkdir "$OUT"
+mkdir -p "$OUT"
 D=tools/native_camera/mlv2
 # WSL path only: this gcc/glibc line does not produce the shipped artifact. The guard in
 # artifacts/tests/mlv2-fw200-build-1/ is the zig/musl build (resolved by artifact evidence: its six-argument
