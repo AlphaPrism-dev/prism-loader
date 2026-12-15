@@ -38,6 +38,13 @@ def build_mlv2_sd_package(
     }
     mod_list = list(mods or [])
     dir_list = list(dirs or [])
+    if mod_list:
+        try:
+            from src.a6400.mod_manager.catalog import resolve_required_mod_paths
+        except ImportError:
+            resolve_required_mod_paths = None
+        if resolve_required_mod_paths is not None:
+            mod_list, _auto_deps = resolve_required_mod_paths(mod_list, target_id=norm_target)
     if mod_list or dir_list:
         for mod_path in mod_list:
             members[mod_path.name] = mod_path.read_bytes()

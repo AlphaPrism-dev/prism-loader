@@ -19,6 +19,11 @@ from pathlib import Path
 
 from tools.camera_debugger import OP_EXEC, connect
 
+try:
+    from src.a6400.mod_manager.catalog import resolve_required_mod_paths
+except ImportError:
+    resolve_required_mod_paths = None
+
 HOOKS = {"set_root": (0x15B91654, 16), "refresh": (0x15B91A80, 16), "open_item": (0x15B92044, 12)}
 GUARD, REQ = "/tmp_bt/mlv2_guard", "/tmp_bt/mlv2.req"
 
@@ -70,10 +75,18 @@ def main():
             if a.check_only or op is None:
                 R["stopped"] = "check only" if a.check_only else "hook state not stock/v1/v2; nothing changed"
             else:
+                mods = list(a.mod)
+                auto_deps = []
+                if mods and resolve_required_mod_paths is not None:
+                    mods, auto_deps = resolve_required_mod_paths(mods)
+                if auto_deps:
+                    R["auto_included_mods"] = [
+                        {"required_by": req_by, "filename": p.name, "path": str(p)} for req_by, p in auto_deps
+                    ]
                 # Core first (atomic rename), so the shim never sees a half-written core.bin.
                 R["steps"].append({"push": "core", **d.push("/tmp_bt/mlv2/core.bin.tmp", core)})
                 ex(d, "mv -f /tmp_bt/mlv2/core.bin.tmp /tmp_bt/mlv2/core.bin")
-                for m in a.mod:
+                for m in mods:
                     data = m.read_bytes()
                     dst = f"/tmp_bt/mods/{m.name}"
                     R["steps"].append({"push": m.name, **d.push(dst + ".tmp", data)})
