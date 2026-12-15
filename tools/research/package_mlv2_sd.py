@@ -80,7 +80,7 @@ def build_mlv2_sd_package(
         if not icon.is_file():
             icon = PROJECT_ROOT / "mods/mods_tab_look/mods_tab_icon.rle"
         verified_assets = (
-            ("MenuTouchFull.mod", touch, "334a3dd491d04a87e5318694ac652fca65dfe7cd2575e7e6886620bc282b1b80"),
+            ("MenuTouchFull.mod", touch, "01e64ae70e8ae82ad8fa87ef6db35abdb86203891de3e211b2d43d149352c821"),
             ("ModsTabIcon.rle", icon, "1690720dce59a39505284190f049425e8fcceef3c6c302288c19b3ff17ae0fc6"),
         )
         for member_name, path, expected in verified_assets:

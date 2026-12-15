@@ -9,6 +9,14 @@ and safety invariant:
 - Readback-verified chunk resume keyed by (launcher pid, tar sha256).
 - SMOD_V2_FLAG_AUTO_ON (0x08) RAM-buffer patch on upload (opt-out --no-auto-on).
 - RAM-only hot-reload (--push-mod <path>) and optional Wi-Fi TCP push (--wifi <ip[:port]>).
+- Live-camera core capability gate before every push: TGT1/EXC1 mods need a core with
+  `oril_id`; mods whose TGT1 entries carry ORIL +0x48 aux words need an aux-capable core
+  (`tgt_aux_nomatch` marker). --core-bin checks a local core offline (Wi-Fi); --upgrade-core
+  uploads a verified replacement core.bin through the watcher protocol (current ram_launch
+  watchers accept a `core.bin` payload; older stages answer PUSH_ERR and surface that).
+- Cross-host fast-dev loop: --watch rebuilds (tools.build_mod, when the mod dir has a
+  targets.json) -> verifies -> pushes -> pulls mod_loader/film_sim_live logs, on Windows
+  (via WSL for builds), macOS, and Linux. USB setup hints are platform-specific.
 """
 import argparse
 import gzip
@@ -154,8 +162,24 @@ KNOWN_MSC_PIDS = (0x0D29, 0x0C02, 0x0CA8, 0x0F0F, 0x0D9D)
 KNOWN_PC_REMOTE_PIDS = (0x0D2B, 0x0CAA, 0x0D9F, 0x0C34)
 
 
+def usb_platform_hint() -> str:
+    """One exact remediation line for 'camera not found' on this host platform."""
+    if sys.platform.startswith("linux"):
+        return ("Linux: check udev permissions for USB 054C devices (user in the plugdev "
+                "group or a 054C udev rule), then re-run; WSL users: use usbipd-win to attach "
+                "the camera to the distro (see docs/HOST_SWITCHING.md).")
+    if sys.platform == "darwin":
+        return ("macOS: install libusb (brew install libusb) for the venv python, keep the "
+                "camera in USB mass-storage/PC-Remote mode, and re-run; no kernel-driver "
+                "detach exists on macOS (libusb claims the interface directly).")
+    return ("Windows: install WinUSB for the 054C interfaces via the Mod Manager/Zadig flow "
+            "(see docs/MOD_MANAGER_GUI.md), then re-run.")
+
+
 def _detach_linux_driver(dev) -> None:
-    if not sys.platform.startswith("linux"):
+    # Linux needs the kernel usb-storage driver detached before libusb can claim the
+    # interface; on macOS there is no detach step (guarded no-op there in practice).
+    if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
         return
     try:
         if dev.is_kernel_driver_active(0):
@@ -291,7 +315,7 @@ def enter_senser_child(msc_pid: int | None = None) -> None:
         time.sleep(0.3)
     if udev is None:
         pid_desc = f"0x{msc_pid:04X}" if msc_pid is not None else "known MSC"
-        raise RuntimeError(f"NO_MSC ({pid_desc})")
+        raise RuntimeError(f"NO_MSC ({pid_desc}). {usb_platform_hint()}")
     found_pid = getattr(udev, "idProduct", msc_pid or 0)
     _detach_linux_driver(udev)
     time.sleep(0.5)
@@ -352,7 +376,7 @@ class SenserSession:
                         break
                     time.sleep(0.25)
                 if dev is None:
-                    raise RuntimeError("NO_0336")
+                    raise RuntimeError(f"NO_0336. {usb_platform_hint()}")
                 if not already_0336:
                     time.sleep(0.6)
                 _detach_linux_driver(dev)
@@ -506,20 +530,91 @@ def save_progress(data: dict, progress_file: Path = PROGRESS_FILE) -> None:
     progress_file.write_text(json.dumps(data), encoding="utf-8")
 
 
+def core_capability(core_bytes: bytes | None) -> dict[str, bool]:
+    """Capability markers baked into core.bin: TGT1/EXC1 needs `oril_id`; the TGT1 aux
+    appendix (ORIL +0x48 disambiguation) needs the `tgt_aux_nomatch` log string."""
+    if not core_bytes:
+        return {"present": False, "tgt1": False, "aux": False}
+    return {
+        "present": True,
+        "tgt1": b"oril_id" in core_bytes,
+        "aux": b"tgt_aux_nomatch" in core_bytes,
+    }
+
+
+def mod_requirements(mod_path: Path) -> dict[str, bool]:
+    from src.a6400.mod_manager.smod import parse_smod
+
+    info = parse_smod(mod_path.read_bytes(), filename=mod_path.name)
+    return {
+        "tgt1": info.has_targets,
+        "excl": info.has_excl,
+        "aux": any(aux != 0 for _b8, _bc, aux in info.target_orils),
+    }
+
+
+def check_core_gate(mod_path: Path, core_bytes: bytes | None, *, target: str = "a7c_203",
+                    allow_old_core: bool = False, upgrade_core: Path | None = None) -> dict[str, bool]:
+    """Fail closed when the live/local core cannot load this mod's trailers.
+
+    Returns the capability dict. With upgrade_core set, a capable replacement core is
+    verified and named in the refusal: the USB/Wi-Fi push paths upload it through the
+    watcher `core.bin` payload case before pushing (older stage watchers refuse it with
+    PUSH_ERR not_mod; those stages need the base-flash reinstall printed in the message).
+    """
+    req = mod_requirements(mod_path)
+    cap = core_capability(core_bytes)
+    missing: list[str] = []
+    if (req["tgt1"] or req["excl"]) and not cap["tgt1"]:
+        missing.append("TGT1/EXC1 (oril_id)")
+    if req["aux"] and not cap["aux"]:
+        missing.append("TGT1 aux (tgt_aux_nomatch)")
+    if not missing:
+        return cap
+    need = " + ".join(missing)
+    if allow_old_core:
+        print(f"WARNING: pushing {mod_path.name} onto a core without {need} (--allow-old-core); "
+              "TGT1/aux entries may be ignored or matched to the wrong target.")
+        return cap
+    stage_hint = (f"bash tools/native_camera/mlv2/build_wsl.sh <stage-dir> --target {target} && "
+                  f"python -m tools.native_camera.mlv2.flash_ram_fast --target {target} --stage-dir <stage-dir>")
+    if upgrade_core is not None:
+        up_cap = core_capability(Path(upgrade_core).read_bytes())
+        if up_cap["tgt1"] and (not req["aux"] or up_cap["aux"]):
+            raise RuntimeError(
+                f"{mod_path.name} requires a core with {need}; verified upgrade core {upgrade_core} "
+                f"is capable -- re-run the push so it uploads via the watcher, or install it with "
+                f"the base flash ({stage_hint})."
+            )
+        raise RuntimeError(
+            f"{mod_path.name} requires a core with {need}; upgrade core {upgrade_core} is NOT capable "
+            f"(tgt1={up_cap['tgt1']}, aux={up_cap['aux']}). Rebuild mlv2 from current source first: {stage_hint}"
+        )
+    raise RuntimeError(
+        f"{mod_path.name} requires a core with {need} (live core capability: {cap}); "
+        f"refusing to push. Upgrade via base flash: {stage_hint} "
+        "or pass --upgrade-core <core.bin> to verify a replacement core."
+    )
+
+
 def prepare_mod_payload(
     mod_path: Path,
     *,
     auto_on: bool = True,
     use_gzip: bool = True,
     core_bytes: bytes | None = None,
+    allow_old_core: bool = False,
+    upgrade_core: Path | None = None,
+    target: str = "a7c_203",
 ) -> tuple[str, bytes]:
     """Load/validate a .mod, optionally set SMOD_V2_FLAG_AUTO_ON, and optionally gzip-compress it."""
     from src.a6400.mod_manager.smod import parse_smod
 
     mod_bytes = bytearray(mod_path.read_bytes())
     info = parse_smod(bytes(mod_bytes), filename=mod_path.name)
-    if core_bytes is not None and (info.has_targets or info.has_excl) and b"oril_id" not in core_bytes:
-        raise RuntimeError(f"{mod_path.name} requires a TGT1/EXC1-capable core.bin (missing oril_id)")
+    if core_bytes is not None:
+        check_core_gate(mod_path, core_bytes, target=target, allow_old_core=allow_old_core,
+                        upgrade_core=upgrade_core)
     if auto_on and len(mod_bytes) >= 12 and mod_bytes[:4] == b"SMOD":
         flags = struct.unpack_from("<I", mod_bytes, 8)[0]
         if (flags & 0x08) == 0:
@@ -552,6 +647,9 @@ def wifi_push_mod(
     use_gzip: bool = True,
     timeout_s: float = 5.0,
     core_bytes: bytes | None = None,
+    allow_old_core: bool = False,
+    upgrade_core: Path | None = None,
+    target: str = "a7c_203",
 ) -> tuple[str, int, float]:
     """Push a .mod / .mod.gz to the opt-in ram_launch Wi-Fi TCP listener without leaving PC Remote."""
     if ":" in host_spec:
@@ -560,7 +658,9 @@ def wifi_push_mod(
     else:
         host, port = host_spec, 49152
     t0 = time.monotonic()
-    mod_name, payload = prepare_mod_payload(mod_path, auto_on=auto_on, use_gzip=use_gzip, core_bytes=core_bytes)
+    mod_name, payload = prepare_mod_payload(mod_path, auto_on=auto_on, use_gzip=use_gzip,
+                                             core_bytes=core_bytes, allow_old_core=allow_old_core,
+                                             upgrade_core=upgrade_core, target=target)
     with socket.create_connection((host, port), timeout=timeout_s) as sock:
         sock.sendall((mod_name + "\n").encode("ascii") + payload)
         sock.shutdown(socket.SHUT_WR)
@@ -569,7 +669,9 @@ def wifi_push_mod(
     return mod_name, len(payload), dt
 
 
-def push_mod_via_watcher(sess: SenserSession, mod_path: Path, t0: float, *, auto_on: bool = True, use_gzip: bool = False) -> None:
+def push_mod_via_watcher(sess: SenserSession, mod_path: Path, t0: float, *, auto_on: bool = True,
+                         use_gzip: bool = False, allow_old_core: bool = False,
+                         upgrade_core: Path | None = None, target: str = "a7c_203") -> None:
     core_bytes: bytes | None = None
     try:
         st_c, raw_c = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/core.bin")
@@ -577,7 +679,27 @@ def push_mod_via_watcher(sess: SenserSession, mod_path: Path, t0: float, *, auto
             core_bytes = raw_c
     except Exception:
         core_bytes = None
-    mod_name, mod_bytes = prepare_mod_payload(mod_path, auto_on=auto_on, use_gzip=use_gzip, core_bytes=core_bytes)
+    print(f"[{time.monotonic()-t0:.1f}s] Live core capability: {core_capability(core_bytes)}")
+    if not allow_old_core and _core_insufficient(mod_path, core_bytes):
+        # Covers an unreadable live core.bin too (core_bytes is None): fail closed,
+        # or upgrade first -- but only after verifying the replacement satisfies this
+        # mod, so a still-incapable core is never uploaded over the live one.
+        if upgrade_core is None:
+            check_core_gate(mod_path, core_bytes, target=target, upgrade_core=None)
+        elif _core_insufficient(mod_path, upgrade_core.read_bytes()):
+            check_core_gate(mod_path, core_bytes, target=target, upgrade_core=upgrade_core)
+        else:
+            upload_core_via_watcher(sess, upgrade_core, t0)
+            try:
+                st_c, raw_c = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/core.bin")
+                if st_c == 0 and raw_c:
+                    core_bytes = raw_c
+            except Exception:
+                pass
+            print(f"[{time.monotonic()-t0:.1f}s] Live core capability after upgrade: {core_capability(core_bytes)}")
+    mod_name, mod_bytes = prepare_mod_payload(mod_path, auto_on=auto_on, use_gzip=use_gzip,
+                                               core_bytes=core_bytes, allow_old_core=allow_old_core,
+                                               upgrade_core=upgrade_core, target=target)
     n_chunks = (len(mod_bytes) + CHUNK_SZ - 1) // CHUNK_SZ
     print(f"[{time.monotonic()-t0:.1f}s] Hot-pushing {mod_name} ({len(mod_bytes)} B in {n_chunks}x{CHUNK_SZ // 1024} KiB chunks)...")
     try:
@@ -610,6 +732,260 @@ def push_mod_via_watcher(sess: SenserSession, mod_path: Path, t0: float, *, auto
     raise RuntimeError("Timed out waiting for /tmp_bt/mlv2/push_res")
 
 
+def upload_core_via_watcher(sess: SenserSession, core_path: Path, t0: float) -> str:
+    """Upload a replacement core.bin through the watcher chunk protocol.
+
+    Current ram_launch watchers accept a `core.bin` push_go target (atomic replace in
+    /tmp_bt/mlv2); older stage watchers answer PUSH_ERR not_mod, which surfaces here as
+    the watcher result. The running core reloads the new file on the next MENU open
+    (core fnv change detection). Returns the verified SHA-256 (readback compared).
+    """
+    data = core_path.read_bytes()
+    cap = core_capability(data)
+    if not cap["present"] or not cap["tgt1"]:
+        raise RuntimeError(f"upgrade core {core_path} is not TGT1-capable (missing oril_id marker)")
+    sha = hashlib.sha256(data).hexdigest()
+    n_chunks = (len(data) + CHUNK_SZ - 1) // CHUNK_SZ
+    print(f"[{time.monotonic()-t0:.1f}s] Uploading core.bin ({len(data)} B, sha256={sha[:16]}...) "
+          f"in {n_chunks}x{CHUNK_SZ // 1024} KiB chunks...")
+    try:
+        sess.j_delete("/tmp/jiritsu/../../tmp_bt/mlv2/push_res")
+    except Exception:
+        pass
+    for idx, off in enumerate(range(0, len(data), CHUNK_SZ)):
+        sess.j_write(f"/tmp/jiritsu/../../tmp_bt/mlv2/u{idx:03d}", data[off:off + CHUNK_SZ])
+    # Clear stale higher chunks from an aborted larger upload, as the mod push does:
+    # the watcher concatenates u[0-9][0-9][0-9], so leftovers would corrupt core.bin.
+    extra_idx = n_chunks
+    while extra_idx < n_chunks + 16:
+        try:
+            if sess.j_delete(f"/tmp/jiritsu/../../tmp_bt/mlv2/u{extra_idx:03d}") != 0:
+                break
+        except Exception:
+            break
+        extra_idx += 1
+    sess.j_write("/tmp/jiritsu/../../tmp_bt/mlv2/push_go", b"core.bin")
+    for _ in range(30):
+        st, raw = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/push_res")
+        if st == 0 and raw:
+            res = raw.decode(errors="replace").strip()
+            print(f"[{time.monotonic()-t0:.1f}s] Watcher core result: {res}")
+            if not res.startswith("PUSH_OK"):
+                raise RuntimeError(
+                    f"Watcher refused core.bin upload ({res}); the stage watcher predates the "
+                    "core.bin payload case -- reinstall the stage (base flash) or use Mod Manager sync."
+                )
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("Timed out waiting for core.bin push_res")
+    st_v, raw_v = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/core.bin")
+    if st_v != 0 or hashlib.sha256(bytes(raw_v)).hexdigest() != sha:
+        raise RuntimeError("core.bin readback verification failed after upload")
+    print(f"[{time.monotonic()-t0:.1f}s] core.bin upgraded and verified (sha256={sha[:16]}...); "
+          "nudge MENU on the camera to reload the core.")
+    return sha
+
+
+def _core_insufficient(mod_path: Path, core_bytes: bytes | None) -> bool:
+    req = mod_requirements(mod_path)
+    cap = core_capability(core_bytes)
+    return bool((req["tgt1"] or req["excl"]) and not cap["tgt1"]) or bool(req["aux"] and not cap["aux"])
+
+
+def wifi_push_core(core_path: Path, host_spec: str, *, timeout_s: float = 30.0) -> int:
+    """Push a raw core.bin to the Wi-Fi watcher listener (install_mod_payload core.bin case)."""
+    if ":" in host_spec:
+        host, port_s = host_spec.rsplit(":", 1)
+        port = int(port_s)
+    else:
+        host, port = host_spec, 49152
+    data = core_path.read_bytes()
+    cap = core_capability(data)
+    if not cap["tgt1"]:
+        raise RuntimeError(f"upgrade core {core_path} is not TGT1-capable (missing oril_id marker)")
+    with socket.create_connection((host, port), timeout=timeout_s) as sock:
+        sock.sendall(b"core.bin\n" + data)
+        sock.shutdown(socket.SHUT_WR)
+    print(f"Wi-Fi pushed core.bin ({len(data)} B) -> {host}:{port}; nudge MENU to reload the core.")
+    return len(data)
+
+
+def _wifi_ensure_core(mod_path: Path, host_spec: str, *, core_bytes: bytes | None,
+                      allow_old_core: bool, upgrade_core: Path | None, target: str) -> bytes | None:
+    if not _core_insufficient(mod_path, core_bytes):
+        return core_bytes
+    if allow_old_core:
+        check_core_gate(mod_path, core_bytes, target=target, allow_old_core=True)
+        return core_bytes
+    if upgrade_core is not None:
+        up_bytes = upgrade_core.read_bytes()
+        up_cap = core_capability(up_bytes)
+        req = mod_requirements(mod_path)
+        if up_cap["tgt1"] and (not req["aux"] or up_cap["aux"]):
+            wifi_push_core(upgrade_core, host_spec)
+            return up_bytes
+    check_core_gate(mod_path, core_bytes, target=target, allow_old_core=allow_old_core,
+                    upgrade_core=upgrade_core)
+    return core_bytes  # unreachable when insufficient (gate raises), kept for type checkers
+
+
+WATCH_LOG_NAMES = ("film_sim_live.log", "mod_loader.log")
+WATCH_SUFFIXES = {".c", ".h", ".S", ".s", ".mod", ".json"}
+
+
+def snapshot_paths(paths: list[Path]) -> dict[str, tuple[int, int]]:
+    """{path: (mtime_ns, size)} for files and watched source trees (suffix-filtered)."""
+    snap: dict[str, tuple[int, int]] = {}
+    for base in paths:
+        if base.is_dir():
+            files = [p for p in base.rglob("*") if p.is_file() and p.suffix in WATCH_SUFFIXES]
+        elif base.is_file():
+            files = [base]
+        else:
+            continue
+        for f in files:
+            try:
+                st = f.stat()
+                snap[str(f)] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                continue
+    return snap
+
+
+def watch_loop(*, snapshot_fn, on_change, interval: float = 1.0, max_cycles: int = 0,
+               sleep_fn=time.sleep, log=print) -> int:
+    """Poll snapshot_fn; on a settled change run on_change(). Returns completed cycles.
+
+    The initial state counts as cycle 1 (build+push current state immediately), so
+    max_cycles=N bounds total build/push cycles (0 = run until interrupted).
+    """
+    state = snapshot_fn()
+    cycles = 0
+    while True:
+        try:
+            on_change()
+        except Exception as exc:  # keep watching: a failed build/push must not kill the loop
+            log(f"[watch] cycle failed: {exc}")
+        cycles += 1
+        state = snapshot_fn()
+        if max_cycles and cycles >= max_cycles:
+            return cycles
+        while True:
+            sleep_fn(interval)
+            new_state = snapshot_fn()
+            if new_state == state:
+                break
+            # Debounce: wait for the tree to settle (editor multi-file saves).
+            state = new_state
+            sleep_fn(min(interval, 1.0))
+
+
+def pull_watch_logs(sess: SenserSession, log_dir: Path, stamp: str) -> list[Path]:
+    written: list[Path] = []
+    log_dir.mkdir(parents=True, exist_ok=True)
+    for name in WATCH_LOG_NAMES:
+        try:
+            st, raw = sess.j_read(f"/tmp/jiritsu/../../tmp_bt/mods/{name}")
+        except Exception:
+            continue
+        if st == 0 and raw:
+            dest = log_dir / f"{stamp}-{name}"
+            dest.write_bytes(raw)
+            written.append(dest)
+    return written
+
+
+def _watch_build(args, mod_path: Path) -> None:
+    """Watch-cycle rebuild. On Windows this must go through tools.build_mod.main(),
+    which owns the WSL re-exec; calling build_mod.build_mod() directly there raises
+    in resolve_toolchain() (no native ARM gcc on Windows)."""
+    if args.no_build or not (mod_path.parent / "targets.json").is_file():
+        mod_requirements(mod_path)  # parse-verify only
+        return
+    if sys.platform == "win32":
+        from tools.build_mod import main as _build_mod_main
+
+        try:
+            rel_mod = mod_path.parent.resolve().relative_to(ROOT.resolve())
+        except ValueError:
+            raise RuntimeError(
+                "--watch on Windows rebuilds via WSL and needs --push-mod inside the repository"
+            ) from None
+        # as_posix: the WSL-side python receives these strings literally; Windows
+        # backslashes would not resolve to the mod directory there.
+        argv = [rel_mod.as_posix(), "--out", rel_mod.as_posix()]
+        if args.watch_target:
+            argv += ["--target", args.watch_target]
+        if args.watch_skip_tests:
+            argv.append("--skip-tests")
+        rc = _build_mod_main(argv)
+        if rc != 0:
+            raise RuntimeError(f"tools.build_mod failed in watch cycle (exit {rc})")
+        _clean_watch_intermediates(mod_path.parent)
+        return
+    from tools.build_mod import build_mod as _build_one
+
+    _build_one(str(mod_path.parent), args.watch_target, out_dir=mod_path.parent,
+               skip_tests=args.watch_skip_tests)
+    _clean_watch_intermediates(mod_path.parent)
+
+
+def _clean_watch_intermediates(mod_dir: Path) -> None:
+    """Remove build_mod intermediates from an in-place watch build (keep the .mod)."""
+    for pattern in ("*.o", "*.elf", "*.dis", "*.sym", "pack.json", "targets.generated.json"):
+        for stale in mod_dir.glob(pattern):
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+
+
+def _run_watch(args, cfg, msc_pid: int | None) -> None:
+    """Fast-dev loop: rebuild (tools.build_mod when a targets.json sits next to the .mod)
+    -> Unicorn verify (inside build_mod) -> push -> pull logs. Identical on Windows
+    (builds re-exec via WSL inside tools.build_mod), macOS, and Linux."""
+    mod_path: Path = args.push_mod
+    watch_paths: list[Path] = args.watch_src or [mod_path]
+    log_dir: Path = args.watch_log_dir or (ROOT / "artifacts/tests/watch-logs")
+    local_core = args.core_bin.read_bytes() if args.core_bin else None
+
+    def cycle() -> None:
+        nonlocal local_core
+        t0 = time.monotonic()
+        print(f"[watch] cycle start: {mod_path}", flush=True)
+        _watch_build(args, mod_path)
+        if args.wifi is not None:
+            local_core = _wifi_ensure_core(mod_path, args.wifi, core_bytes=local_core,
+                                           allow_old_core=args.allow_old_core,
+                                           upgrade_core=args.upgrade_core, target=cfg.target_id)
+            wifi_push_mod(mod_path, args.wifi, auto_on=not args.no_auto_on, use_gzip=args.gzip,
+                          core_bytes=local_core, allow_old_core=args.allow_old_core,
+                          upgrade_core=args.upgrade_core, target=cfg.target_id)
+            print("[watch] pushed via Wi-Fi (logs are pulled over USB only)")
+            return
+        sess = SenserSession(msc_pid=msc_pid)
+        try:
+            st0, raw0 = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/receipt")
+            receipt = raw0.decode(errors="replace") if st0 == 0 else ""
+            if "A7M3_RAM_WATCH_READY" not in receipt:
+                raise RuntimeError("Camera is not running the RAM watcher (A7M3_RAM_WATCH_READY missing). Run base flash first.")
+            use_gzip = args.gzip and ("gzip=1" in receipt)
+            push_mod_via_watcher(sess, mod_path, t0, auto_on=not args.no_auto_on, use_gzip=use_gzip,
+                                 allow_old_core=args.allow_old_core, upgrade_core=args.upgrade_core,
+                                 target=cfg.target_id)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            for pulled in pull_watch_logs(sess, log_dir, stamp):
+                print(f"[watch] pulled {pulled}")
+        finally:
+            sess.close()
+        print(f"[watch] cycle done in {time.monotonic()-t0:.1f}s; nudging MENU on the camera activates the mod")
+
+    cycles = watch_loop(snapshot_fn=lambda: snapshot_paths(watch_paths), on_change=cycle,
+                        interval=args.watch_interval, max_cycles=args.watch_cycles)
+    print(f"[watch] stopped after {cycles} cycle(s)")
+
+
 def main(default_target: str = "a7c_203") -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", default=default_target, help=f"Camera body/firmware target (default: {default_target})")
@@ -630,6 +1006,17 @@ def main(default_target: str = "a7c_203") -> None:
     ap.add_argument("--stage-dir", type=Path, default=None, help="Override staging directory holding libJit.so and MLV2.TAR")
     ap.add_argument("--usb-switch-bin", type=Path, default=None, help="Override path to usb_pc_remote_arm helper binary")
     ap.add_argument("--no-driver-swap", action="store_true", help="Do not temporarily swap Windows USBSTOR->WinUSB on the MSC PID")
+    ap.add_argument("--core-bin", type=Path, default=None, help="Local core.bin to capability-check before pushing (required for Wi-Fi pushes of TGT1/aux mods)")
+    ap.add_argument("--upgrade-core", type=Path, default=None, help="Replacement core.bin uploaded via the watcher when the live core is too old (verified by capability markers + readback SHA-256)")
+    ap.add_argument("--allow-old-core", action="store_true", help="Downgrade the core capability gate to a warning")
+    ap.add_argument("--watch", action="store_true", help="Fast-dev loop: rebuild -> Unicorn verify -> push -> pull logs, repeat on change")
+    ap.add_argument("--watch-src", type=Path, action="append", default=None, help="Source file/dir to watch (repeatable; default: --push-mod)")
+    ap.add_argument("--watch-target", default=None, help="tools.build_mod target to build (default: universal if present)")
+    ap.add_argument("--watch-log-dir", type=Path, default=None, help="Pulled watch logs directory (default: artifacts/tests/watch-logs)")
+    ap.add_argument("--watch-interval", type=float, default=1.0, help="Watch poll interval seconds (default: 1.0)")
+    ap.add_argument("--watch-cycles", type=int, default=0, help="Stop after N build/push cycles (0 = forever; initial cycle counts)")
+    ap.add_argument("--no-build", action="store_true", help="Watch mode: push the .mod as-is without rebuilding")
+    ap.add_argument("--watch-skip-tests", action="store_true", help="Watch mode: skip the mod Unicorn harness during rebuild")
     args = ap.parse_args()
 
     cfg = resolve_flash_config(args.target)
@@ -640,11 +1027,29 @@ def main(default_target: str = "a7c_203") -> None:
     usb_switch_bin = args.usb_switch_bin or cfg.usb_switch_bin
     default_mod = cfg.default_mod
 
+    if args.watch:
+        if args.push_mod is None:
+            raise RuntimeError("--watch requires --push-mod <path>")
+        if args.wifi is not None:
+            _run_watch(args, cfg, msc_pid)
+        else:
+            from tools.camera_debugger import host_lock
+
+            with host_lock():
+                _run_watch(args, cfg, msc_pid)
+        return
+
     if args.wifi is not None:
         if args.push_mod is None:
             raise RuntimeError("--wifi requires --push-mod <path>")
+        local_core = args.core_bin.read_bytes() if args.core_bin else None
+        local_core = _wifi_ensure_core(args.push_mod, args.wifi, core_bytes=local_core,
+                                       allow_old_core=args.allow_old_core,
+                                       upgrade_core=args.upgrade_core, target=cfg.target_id)
         for m_path in resolve_push_mod_list(args.push_mod, cfg.target_id):
-            wifi_push_mod(m_path, args.wifi, auto_on=not args.no_auto_on, use_gzip=args.gzip)
+            wifi_push_mod(m_path, args.wifi, auto_on=not args.no_auto_on, use_gzip=args.gzip,
+                          core_bytes=local_core, allow_old_core=args.allow_old_core,
+                          upgrade_core=args.upgrade_core, target=cfg.target_id)
         print("HOT-RELOAD QUEUED via Wi-Fi! Nudge MENU on the camera to activate.")
         return
 
@@ -672,7 +1077,10 @@ def _run_flash_session(args, cfg, msc_pid, pc_remote_pid, stage_dir, default_mod
                 print(f"[{time.monotonic()-t0:.1f}s] Note: running watcher lacks gzip=1 marker; falling back to uncompressed hot-push.")
                 use_gzip = False
             for m_path in resolve_push_mod_list(args.push_mod, cfg.target_id):
-                push_mod_via_watcher(sess, m_path, t0, auto_on=not args.no_auto_on, use_gzip=use_gzip)
+                push_mod_via_watcher(sess, m_path, t0, auto_on=not args.no_auto_on, use_gzip=use_gzip,
+                                     allow_old_core=getattr(args, "allow_old_core", False),
+                                     upgrade_core=getattr(args, "upgrade_core", None),
+                                     target=cfg.target_id)
             if args.arm_test:
                 payload = (args.arm_test.strip() + "\n").encode("ascii")
                 sess.j_write("/tmp/jiritsu/../../tmp_bt/mods/filmsim_test", payload)
@@ -799,7 +1207,10 @@ def _run_flash_session(args, cfg, msc_pid, pc_remote_pid, stage_dir, default_mod
                 if args.gzip and not use_gz_def:
                     print(f"[{time.monotonic()-t0:.1f}s] Note: running watcher lacks gzip=1 marker; falling back to uncompressed hot-push.")
                 for m_path in resolve_push_mod_list(default_mod, cfg.target_id):
-                    push_mod_via_watcher(sess, m_path, t0, auto_on=not args.no_auto_on, use_gzip=use_gz_def)
+                    push_mod_via_watcher(sess, m_path, t0, auto_on=not args.no_auto_on, use_gzip=use_gz_def,
+                                         allow_old_core=getattr(args, "allow_old_core", False),
+                                         upgrade_core=getattr(args, "upgrade_core", None),
+                                         target=cfg.target_id)
             else:
                 print("Note: A7M3_RAM_WATCH_READY not in receipt; skipping hot-push.")
 

@@ -53,6 +53,7 @@ class Camera:
         self.cacheflushes = []
         self.texts, self.log, self.calls = [], [], []
         self.oril_b8, self.oril_bc, self.oril_valid = 0x644F1000, 0x000D0798, True
+        self.oril_aux48 = 0xFA005A12  # ILCE-6400 8.2.6.0 captured +0x48 word (E9106)
         m = self.m = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_THUMB)
         m.mem_map(self.shim_at & ~0xfff, 0x2000, uc.UC_PROT_READ | uc.UC_PROT_EXEC)   # RX like the real cave
         m.mem_write(self.shim_at, self.shim_image or shim_code)
@@ -196,6 +197,7 @@ class Camera:
                     hdr = bytearray(4096)
                     struct.pack_into("<3I", hdr, 0, 0xEA00000A, 0x4C49524F, 4)
                     struct.pack_into("<2I", hdr, 0xB8, self.oril_b8, self.oril_bc)
+                    struct.pack_into("<I", hdr, 0x48, self.oril_aux48)
                     m.mem_write(pg, bytes(hdr))
                     res = pg
                 else:
@@ -1114,5 +1116,50 @@ c_aa.press(0)
 check(any(l.startswith("action_close ") for l in c_aa.log) and
       c_aa.events == [("ctor", ev_alloc, 0x15010102, 4, 1), ("push", ev_mgr_obj, ev_alloc, 1)],
       f"pressing active AUTO_ON|ACTION runs on(1) and posts KEY_MENU_EVENT ({c_aa.log}, {c_aa.events})")
+
+# Scenario 26: TGT1 aux appendix disambiguates entries sharing (oril_b8, oril_bc):
+# ILCE-6400 8.2.6.0 (aux 0xFA005A12) and ILCE-6100 1.00 (aux 0xFA005A0E) carry identical
+# B8/BC words (E9106). The loader must patch only the entry whose aux matches +0x48.
+print("Scenario 26: TGT1 aux appendix picks the entry matching ORIL +0x48")
+
+def make_aux_mod():
+    hdr = struct.pack("<III32s6I", 0x444F4D53, 2, 64, b"AuxMod".ljust(32, b"\0"),
+                      len(tgt_code), fnv1a_32(tgt_code), 16, 1, 0, 0)
+    lib_name = b"libObj.so".ljust(24, b"\0")
+    tmpl = b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf" + struct.pack("<I", 1)
+    entries = bytearray()
+    for h_off in (0x200, 0x300):
+        entries += struct.pack("<IIBBH", 0x644F1000, 0x000D0798, 1, 0, 0)
+        entries += struct.pack("<24sIBBH16s16s", lib_name, h_off, 12, 8, 0,
+                               ORIG12.ljust(16, b"\0"), tmpl.ljust(16, b"\0"))
+    aux_off = 16 + len(entries) + 4
+    t_body = bytearray(struct.pack("<IHHII", 0x31544754, 2, 0, 0, aux_off)) + entries
+    t_body += struct.pack("<I", fnv1a_32(bytes(t_body)))
+    appendix = struct.pack("<III", 2, 0xFA005A12, 0xFA005A0E)
+    appendix += struct.pack("<I", fnv1a_32(appendix))
+    return hdr + tgt_code + bytes(t_body) + appendix
+
+for _aux48, _exp_idx, _exp_hook, _exp_other in (
+        (0xFA005A0E, 1, libobj_live + 0x300, libobj_live + 0x200),
+        (0xFA005A12, 0, libobj_live + 0x200, libobj_live + 0x300)):
+    _cam = Camera({
+        "/tmp_bt/mlv2/core.bin": core_bin,
+        "/tmp_bt/mods/UniMod.mod": make_aux_mod(),
+        "/proc/self/maps": f"{libobj_live:08x}-{libobj_live + 0x1000:08x} r-xp 00000000 00:00 1 /usr/lib/libObj.so\n".encode(),
+    })
+    _cam.oril_aux48 = _aux48
+    _cam.m.mem_map(libobj_live, 0x1000)
+    _cam.m.mem_map(0x064C5000, 0x2000)
+    _cam.m.mem_write(libobj_live + 0x200, ORIG12)
+    _cam.m.mem_write(libobj_live + 0x300, ORIG12)
+    _cam.open_menu()
+    _cam.press(0)
+    check(bytes(_cam.m.mem_read(_exp_hook, 12))[:8] == b"\xdf\xf8\x04\xf0\x00\xbf\x00\xbf",
+          f"TGT1 aux {_aux48:#010x} patched entry {_exp_idx}'s hook")
+    check(bytes(_cam.m.mem_read(_exp_other, 12)) == ORIG12,
+          f"TGT1 aux {_aux48:#010x} left the other entry untouched")
+    _base = int([l.split()[1] for l in _cam.log if l.startswith("mod_on ")][0], 16)
+    check(struct.unpack("<I", _cam.m.mem_read(_base + len(tgt_code), 4))[0] == _exp_idx,
+          f"TGT1 aux {_aux48:#010x} wrote target_idx {_exp_idx} to __smod_bss")
 
 print("ALL SCENARIOS PASSED")

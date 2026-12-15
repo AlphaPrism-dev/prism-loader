@@ -101,6 +101,7 @@ typedef struct {
     int32_t original_child_count;
     uint8_t  oril_checked, oril_ok, oril_pad[2];
     uint32_t oril_b8, oril_bc;
+    uint32_t oril_aux48;   /* ORIL header word at +0x48 (TGT1 aux disambiguator, E9106) */
 } Ctx;
 
 #define CTX_BYTES ((sizeof(Ctx) + 0xfffu) & ~0xfffu)
@@ -500,6 +501,7 @@ static int read_oril_id(Ctx *c) {
     if (w[0] == 0xEA00000Au && w[1] == 0x4C49524Fu && w[2] == 4u) {
         c->oril_b8 = w[0xB8u / 4u];
         c->oril_bc = w[0xBCu / 4u];
+        c->oril_aux48 = w[0x48u / 4u];
         c->oril_ok = 1u;
         ml_log("oril_id", c->oril_b8);
     } else {
@@ -526,6 +528,27 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *ne
     uint8_t matched_hooks = 0u;
     SmodTargetHook sel_hooks[SMOD_MAX_HOOKS];
     int have_oril = read_oril_id(c);
+    int aux_mismatch = 0;
+    /* Optional aux appendix (th.aux_off): per-entry expected ORIL +0x48 word, 0 = don't care.
+     * Read it up front (the entry loop below needs it), then rewind to the entries. Its exact
+     * placement right after the table checksum is verified after the entry loop. */
+    uint32_t aux_words[SMOD_MAX_TARGETS];
+    uint32_t aux_len = 0u;
+    for (uint32_t ai = 0; ai < SMOD_MAX_TARGETS; ai++) aux_words[ai] = 0u;
+    if (th.aux_off) {
+        uint32_t acount = 0u, afnv = 0u;
+        if (th.aux_off < (uint32_t)sizeof(th) + 4u) return 0;
+        ml_lseek(fd, file_off + th.aux_off);
+        if (ml_read(fd, &acount, 4u) != 4 || acount != th.target_count) return 0;
+        uint32_t ah = ml_fnv1a((const uint8_t *)&acount, 4u);
+        for (uint32_t ai = 0; ai < acount; ai++) {
+            if (ml_read(fd, &aux_words[ai], 4u) != 4) return 0;
+            ah = ml_fnv1a_more(ah, (const uint8_t *)&aux_words[ai], 4u);
+        }
+        if (ml_read(fd, &afnv, 4u) != 4 || afnv != ah) return 0;
+        aux_len = 4u + acount * 4u + 4u;
+        ml_lseek(fd, file_off + (uint32_t)sizeof(th));
+    }
     for (uint32_t ti = 0; ti < th.target_count; ti++) {
         SmodTargetEntry te;
         if (ml_read(fd, &te, sizeof(te)) != (int)sizeof(te)) return 0;
@@ -535,7 +558,11 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *ne
             te.patch_count > SMOD_MAX_TARGET_PATCHES)
             return 0;
         int is_match = have_oril && matched_idx < 0 &&
-                       te.oril_b8 == c->oril_b8 && te.oril_bc == c->oril_bc;
+                       te.oril_b8 == c->oril_b8 && te.oril_bc == c->oril_bc &&
+                       (!aux_words[ti] || aux_words[ti] == c->oril_aux48);
+        if (have_oril && te.oril_b8 == c->oril_b8 && te.oril_bc == c->oril_bc &&
+            aux_words[ti] && aux_words[ti] != c->oril_aux48)
+            aux_mismatch = 1;
         for (uint32_t hi = 0; hi < te.hook_count; hi++) {
             SmodTargetHook hk;
             if (ml_read(fd, &hk, sizeof(hk)) != (int)sizeof(hk)) return 0;
@@ -562,10 +589,14 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *ne
     uint32_t want = 0;
     if (ml_read(fd, &want, 4u) != 4 || want != h) return 0;
     off += 4u;
+    if (th.aux_off && th.aux_off != off - file_off) return 0;
+    off += aux_len;
     if (next_off) *next_off = off;
     if (matched_idx < 0) {
         m->invalid = 1u;
         ml_log("tgt_nomatch", have_oril ? c->oril_b8 : 0u);
+        /* Marker string: host tools detect aux-capable cores by b"tgt_aux_nomatch". */
+        if (aux_mismatch) ml_log("tgt_aux_nomatch", c->oril_aux48);
         return 1;
     }
     for (uint32_t hi = 0; hi < matched_hooks; hi++) {

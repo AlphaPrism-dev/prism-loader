@@ -1,0 +1,106 @@
+name: Release Mod Loader v2
+
+on:
+  push:
+    tags:
+      - "mlv2-layout-build-*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag name (e.g. mlv2-layout-build-7)"
+        required: true
+        default: "mlv2-layout-build-dev"
+      publish_release:
+        description: "Publish GitHub Release (if false, uploads workflow artifact only)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-verify:
+    name: Build & Verify Mod Loader v2 (All Targets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install ARMv7 cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi libc6-dev-armel-cross zip
+
+      - name: Install Python dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Build all 9 ARMv7 targets and validate contracts
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/mlv2-release"
+          mkdir -p "$STAGE/targets"
+          TARGETS=(ilce_6400 ilce_6400a a6100 a7c a7c_203 ilce_7m3 ilce_7rm3a ilce_7rm4a zv_e10)
+          for tgt in "${TARGETS[@]}"; do
+            echo "=== Building mlv2 target: $tgt ==="
+            OUT="$RUNNER_TEMP/mlv2-build-$tgt"
+            rm -rf "$OUT"
+            bash tools/native_camera/mlv2/build_wsl.sh "$OUT" --target "$tgt"
+            python - "$OUT" "$tgt" <<'PYEOF'
+          import json, sys
+          from pathlib import Path
+          from src.a6400.mod_manager.tools_bundle import validate_mlv2_build
+
+          out_dir = Path(sys.argv[1])
+          tgt = sys.argv[2]
+          if tgt in ("ilce_6400", "ilce_6400a", "a6100", "a7c", "a7c_203", "ilce_7m3"):
+              info = validate_mlv2_build(out_dir)
+              assert info["tgt1_capable"], f"{tgt}: missing TGT1 capability"
+              assert info["excl_capable"], f"{tgt}: missing EXC1 capability"
+              assert info["reload_capable"], f"{tgt}: missing reload capability"
+              assert info["ctx_v4_migration"], f"{tgt}: missing ctx_v4 migration"
+          else:
+              core = (out_dir / "core.bin").read_bytes()
+              assert core.startswith(b"MLCR"), f"{tgt}: bad core magic"
+              assert b"oril_id" in core, f"{tgt}: missing TGT1 capability"
+              assert json.loads((out_dir / "build.json").read_text(encoding="utf-8"))["target"] == tgt
+          PYEOF
+            (cd "$OUT" && zip -r "$STAGE/targets/mlv2-$tgt.zip" .)
+            if [[ "$tgt" == "ilce_6400" ]]; then
+              cp "$OUT/core.bin" "$OUT/shim.bin" "$OUT/mlv2.req" "$OUT/mlv2_guard_arm" "$OUT/build.json" "$STAGE/"
+              python tools/native_camera/mlv2/test_mlv2_unicorn.py "$OUT"
+            fi
+          done
+          (cd "$STAGE" && sha256sum core.bin shim.bin mlv2.req mlv2_guard_arm build.json targets/*.zip > SHA256SUMS.txt)
+          cat "$STAGE/SHA256SUMS.txt"
+
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlv2-release-bundle
+          path: ${{ runner.temp }}/mlv2-release
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/mlv2-layout-build-') || inputs.publish_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          fi
+          STAGE="$RUNNER_TEMP/mlv2-release"
+          FILES=("$STAGE/core.bin" "$STAGE/shim.bin" "$STAGE/mlv2.req" "$STAGE/mlv2_guard_arm" "$STAGE/build.json" "$STAGE/SHA256SUMS.txt" "$STAGE"/targets/*.zip)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" --title "$TAG" --notes "Automated Mod Loader v2 release ($TAG) built and Unicorn-verified from ${{ github.sha }}."
+          fi
