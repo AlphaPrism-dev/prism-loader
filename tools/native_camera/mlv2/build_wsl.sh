@@ -1,6 +1,14 @@
 #!/bin/bash
 # Build Mod Loader v2. RX100M7 uses its released Phase B core.
 # Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203|ilce_7m3|ilce_7rm3a|ilce_7rm4a|zv_e10|rx100m7] [--phase-b-archive FILE]
+# MLV2_MODS_ROOT names the folder with the released mods, for example a prism-mods checkout's mods/. Without it
+# the SD package looks in mods/ of the project root.
+# MLV2_ILCE6400_FORM=joint (ilce_6400 only) builds the SD autostart package for ILCE-6400 FW 2.00. It needs:
+#   MLV2_COMPACT_LIBC  this camera's own libc-2.11.2.so (/lib in nflasha7), with its ld-linux.so.3 in the same
+#                      folder. Both are checked by SHA-256. The package takes only the small guard linked
+#                      against them: the static guard does not fit the camera's 1 MiB /tmp_bt.
+#   MLV2_WIFISYNC_MOD  a WiFiSync.mod, for example prism-mods' mods/wifisync/WiFiSync.mod. MLV2.TAR gets a copy
+#                      with the auto-on flag set.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 usage() {
@@ -23,6 +31,38 @@ while [[ $# -gt 0 ]]; do
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
+FORM="${MLV2_ILCE6400_FORM:-}"
+# What the small guard links against. libc-2.11.2.so refers to symbols of its own ld-linux.so.3, so the joint
+# form names both.
+compact_libs=()
+sd_pkg=()
+if [[ -n "$FORM" ]]; then
+    if [[ "$FORM" != joint || ( "$TARGET" != ilce_6400 && "$TARGET" != a6400 ) || "${CI_SKIP_SYSROOT:-0}" == 1 ]]; then
+        echo "MLV2_ILCE6400_FORM can only be joint, for --target ilce_6400, without CI_SKIP_SYSROOT=1" >&2
+        exit 2
+    fi
+    if [[ -z "${MLV2_COMPACT_LIBC:-}" ]]; then
+        echo "MLV2_ILCE6400_FORM=joint needs MLV2_COMPACT_LIBC=/path/to/this camera's libc-2.11.2.so" \
+            "(with its ld-linux.so.3 beside it)" >&2
+        exit 2
+    fi
+    compact_libs=("$MLV2_COMPACT_LIBC" "$(dirname "$MLV2_COMPACT_LIBC")/ld-linux.so.3")
+    compact_shas=(2b294f4c256aebb2746cacddefc39c33c448a0d7f18c2813daa54109c445b910
+        bea521ec613680aae1f9237ccdec52b79169b079969f184d62b3e7f6b1ee5246)
+    for i in 0 1; do
+        if [[ ! -f "${compact_libs[i]}" ]] ||
+            ! sha256sum < "${compact_libs[i]}" | grep -q "^${compact_shas[i]} "; then
+            echo "MLV2_COMPACT_LIBC: ${compact_libs[i]} is missing or is not the ILCE-6400 FW 2.00 file" \
+                "(sha256 ${compact_shas[i]})" >&2
+            exit 2
+        fi
+    done
+    if [[ ! -f "${MLV2_WIFISYNC_MOD:-}" ]]; then
+        echo "MLV2_ILCE6400_FORM=joint needs MLV2_WIFISYNC_MOD=/path/to/WiFiSync.mod" >&2
+        exit 2
+    fi
+    sd_pkg=(--wifisync "$MLV2_WIFISYNC_MOD")
+fi
 if [[ "$TARGET" == "rx100m7" ]]; then
     if [[ -z "$phase_b_archive" ]]; then
         echo "DSC-RX100M7 1.00 (29110_03.2021050601) requires --phase-b-archive FILE" >&2
@@ -156,8 +196,9 @@ python3 tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
 
 # The joint debugger package invokes this separate worker in the background.
 # Only the matching archive can supply executable code to it.
-if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "a7c_203" && "$TARGET" != "ilce_7m3" && "$TARGET" != "ilce_7rm3a" && "$TARGET" != "zv_e10" && ( "$TARGET" != "a6100" || -f "mods/ilce_6100/PhotonBin6MP.mod" ) ]]; then
-    if [[ "$TARGET" == "ilce_6400" || "$TARGET" == "a6100" || "$TARGET" == "ilce_7rm4a" || -f "mods/ilce_6400a/MenuTouchFull.mod" ]]; then
+MODS="${MLV2_MODS_ROOT:-mods}"
+if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "a7c_203" && "$TARGET" != "ilce_7m3" && "$TARGET" != "ilce_7rm3a" && "$TARGET" != "zv_e10" && ( "$TARGET" != "a6100" || -f "$MODS/ilce_6100/PhotonBin6MP.mod" ) ]]; then
+    if [[ "$TARGET" == "ilce_6400" || "$TARGET" == "a6100" || "$TARGET" == "ilce_7rm4a" || -f "$MODS/ilce_6400a/MenuTouchFull.mod" ]]; then
         mkdir "$OUT/companion" "$OUT/card"
         "$CC" -DMLV2_BARE_ARM -nostdlib -static -O2 -ffreestanding -fno-builtin \
             -fno-tree-loop-distribute-patterns -Wall -Wextra -Werror \
@@ -173,6 +214,9 @@ if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "a7c_
         arm-linux-gnueabi-strip -s "$OUT/companion/mlv2_sd_boot_hook.so"
         A6400A_LIB_DIR="firmware/extracted_a6400a_v101/firmware.tar_unpacked/0700_part_image/dev/nflasha7_unpacked/lib"
         if [[ "$TARGET" == "ilce_6400a" && -f "$A6400A_LIB_DIR/libc-2.11.2.so" ]]; then
+            compact_libs=("$A6400A_LIB_DIR/libc-2.11.2.so")
+        fi
+        if [[ ${#compact_libs[@]} -gt 0 ]]; then
             "$CC" -O2 -Wall -Wextra -Werror -march=armv7-a -mfloat-abi=softfp \
                 -nostdlib -fno-stack-protector \
                 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -U_TIME_BITS -D_TIME_BITS=32 \
@@ -180,13 +224,13 @@ if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "a7c_
                 "${target_defs[@]}" \
                 -Wl,-e,_start,-z,defs,-z,max-page-size=4096,--dynamic-linker=/lib/ld-linux.so.3,--build-id=none,--hash-style=both \
                 tools/native_camera/probe_start.S "$D/mlv2_guard.c" \
-                "$A6400A_LIB_DIR/libc-2.11.2.so" -lgcc \
+                "${compact_libs[@]}" -lgcc \
                 -o "$OUT/companion/mlv2_guard_compact.elf"
             arm-linux-gnueabi-strip -s "$OUT/companion/mlv2_guard_compact.elf"
         fi
         # ILCE-7RM4A (E0828): packaged below, once its demo mods are built.
         if [[ "$TARGET" != "ilce_7rm4a" ]]; then
-            python3 -m tools.research.package_mlv2_sd --build "$OUT" --target "$TARGET"
+            python3 -m tools.research.package_mlv2_sd --build "$OUT" --target "$TARGET" "${sd_pkg[@]}"
         fi
     fi
 fi
