@@ -6,7 +6,11 @@ import io
 import tarfile
 from pathlib import Path
 
-from project_paths import PROJECT_ROOT
+try:
+    from project_paths import PROJECT_ROOT
+except ImportError:
+    # project_paths is part of the shared workspace. Without it, the project root is this repository.
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def build_mlv2_sd_package(

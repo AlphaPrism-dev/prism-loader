@@ -1,0 +1,27 @@
+#ifndef MODS_TAB_LOOK_LAYOUT_H
+#define MODS_TAB_LOOK_LAYOUT_H
+
+#if defined(MLV2_TARGET_ILCE6400A) || defined(TARGET_ILCE6400A)
+#define ML_ANCHOR_ADDR  0x13abfc40u
+#define MTL_HOOK_ADDR   0x067a862eu
+#elif defined(MLV2_TARGET_ILCE7M3) || defined(TARGET_ILCE7M3)
+#define ML_ANCHOR_ADDR  0u
+#define MTL_HOOK_ADDR   0x0652d9feu  /* REF_LIBOBJ_BASE (0x05d18000) + 0x008159fe */
+#elif defined(TARGET_A7C_203) || defined(MLV2_TARGET_A7C_203)
+#define ML_ANCHOR_ADDR  0u
+#define MTL_HOOK_ADDR   0x0656b21eu  /* REF_LIBOBJ_BASE (0x05d18000) + 0x0085321e */
+#else
+#define ML_ANCHOR_ADDR  0x1615ec40u
+#define MTL_HOOK_ADDR   0x064b54b6u
+#define MTL_HOOK_ADDR_FW200 0x064b5526u
+#endif
+#define ML_ANCHOR_MAGIC 0x444f4d53u
+#define ML_STATE_BYTES  8192u
+#define MTL_STATES      3u
+#define MTL_CACHE_OFF   (ML_STATE_BYTES - MTL_STATES * 4u)
+#define MTL_CODE_ADDR   0x11434398u
+#define MTL_CODE_CAP    3176u
+#define MTL_MARKER      0x344c544du
+#define MTL_BUILTIN_MARKER 0x424c544du
+
+#endif
