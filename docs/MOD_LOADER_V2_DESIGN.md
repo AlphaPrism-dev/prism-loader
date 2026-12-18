@@ -262,6 +262,8 @@ reads the hooks back. It has not been run on a camera.
 
 ## v2 SD boot and deactivation (offline build)
 
+This section describes the earlier `sd_boot.sh` worker. `build_wsl.sh` now refuses the `ilce_6400` command below; see [ILCE6400_SD_AUTOSTART.md](ILCE6400_SD_AUTOSTART.md) for the build that replaced it.
+
 Build from the repository root:
 
 ```powershell
