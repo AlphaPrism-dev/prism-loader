@@ -2,7 +2,7 @@
 
 Run from the repository root: ``python -m unittest tools.native_camera.mlv2.test_mlv2_sd_package_ilce6400``
 
-The package tests use stand-in mods and need nothing else. ``JointBuildTests`` runs the real build twice; it is
+The package tests use stand-in mods and need nothing else. ``JointBuildTests`` runs the real build; it is
 skipped unless arm-linux-gnueabi-gcc is on PATH and MLV2_COMPACT_LIBC, MLV2_MODS_ROOT and MLV2_WIFISYNC_MOD are
 set as build_wsl.sh describes them.
 """
@@ -72,8 +72,8 @@ def tar_members(path: Path) -> dict[str, bytes]:
 def run_build(
     out: Path, *args: str, env: dict[str, str]
 ) -> subprocess.CompletedProcess[str]:
-    """build_wsl.sh OUT ARGS with the form, its inputs and CI_SKIP_SYSROOT taken only from env."""
-    dropped = ("MLV2_ILCE6400_FORM", "CI_SKIP_SYSROOT", *BUILD_INPUTS)
+    """build_wsl.sh OUT ARGS with the target, the form, its inputs and CI_SKIP_SYSROOT taken only from env."""
+    dropped = ("MLV2_TARGET", "MLV2_ILCE6400_FORM", "CI_SKIP_SYSROOT", *BUILD_INPUTS)
     full = {k: v for k, v in os.environ.items() if k not in dropped} | env
     return subprocess.run(
         ["bash", str(MLV2 / "build_wsl.sh"), str(out), *args],
@@ -178,9 +178,11 @@ class PackageTests(unittest.TestCase):
         (self.mods / "menu_touch_full/MenuTouchFull.mod").write_bytes(b"other")
         self.assert_refused("Asset identity mismatch", wifisync=self.wifisync)
 
-    def test_joint_package_never_takes_the_static_guard(self) -> None:
+    def test_no_ilce6400_package_takes_the_static_guard(self) -> None:
         (self.build / "companion/mlv2_guard_compact.elf").unlink()
-        self.assert_refused("MLV2_COMPACT_LIBC", wifisync=self.wifisync)
+        for label, kwargs in (("default", {}), ("joint", {"wifisync": self.wifisync})):
+            with self.subTest(label):
+                self.assert_refused("MLV2_ILCE6400_FORM=joint", **kwargs)
 
     def test_joint_package_that_overfills_tmp_bt_is_refused(self) -> None:
         # About the size of the static guard.
@@ -206,7 +208,7 @@ class PackageTests(unittest.TestCase):
     shutil.which("bash") and shutil.which("sha256sum"), "needs bash and coreutils"
 )
 class FormSwitchTests(unittest.TestCase):
-    """build_wsl.sh refuses a joint build it cannot finish before it makes the output folder."""
+    """build_wsl.sh refuses an ILCE-6400 build it cannot package before it makes the output folder."""
 
     def setUp(self) -> None:
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -217,6 +219,15 @@ class FormSwitchTests(unittest.TestCase):
         self.assertEqual(res.returncode, 2, res.stderr)
         self.assertIn(says, res.stderr)
         self.assertFalse(out.exists())
+
+    def test_no_form_names_the_joint_form(self) -> None:
+        for label, args in (
+            ("no target", ()),
+            ("ilce_6400", ("--target", "ilce_6400")),
+            ("a6400", ("--target", "a6400")),
+        ):
+            with self.subTest(label):
+                self.assert_refused("needs MLV2_ILCE6400_FORM=joint", *args, env={})
 
     def test_unknown_form_other_body_or_skipped_companions(self) -> None:
         for label, target, env in (
@@ -253,7 +264,7 @@ class FormSwitchTests(unittest.TestCase):
     f"needs arm-linux-gnueabi-gcc on PATH and {', '.join(BUILD_INPUTS)}",
 )
 class JointBuildTests(unittest.TestCase):
-    """One real default build, one joint build and one ILCE-6400A build."""
+    """One real joint build, one loader-only build and one ILCE-6400A build."""
 
     out: dict[str, Path]
 
@@ -265,8 +276,8 @@ class JointBuildTests(unittest.TestCase):
         mods = {"MLV2_MODS_ROOT": inputs["MLV2_MODS_ROOT"]}
         cls.out = {}
         for form, target, env in (
-            ("default", "ilce_6400", mods),
             ("joint", "ilce_6400", {"MLV2_ILCE6400_FORM": "joint", **inputs}),
+            ("loader only", "ilce_6400", {"CI_SKIP_SYSROOT": "1"}),
             ("ilce_6400a", "ilce_6400a", mods),
         ):
             cls.out[form] = Path(tmp.name) / form
@@ -285,15 +296,20 @@ class JointBuildTests(unittest.TestCase):
         )
 
     def test_the_hook_names_the_debugger_and_not_the_camera_process(self) -> None:
-        for form in ("default", "joint"):
-            hook = (self.out[form] / "companion/mlv2_sd_boot_hook.so").read_bytes()
-            self.assertIn(b"/setting/a6400_usb_debugd.elf\0", hook, form)
-            self.assertNotIn(b"/usr/bin/im.elf\0", hook, form)
+        hook = (self.out["joint"] / "companion/mlv2_sd_boot_hook.so").read_bytes()
+        self.assertIn(b"/setting/a6400_usb_debugd.elf\0", hook)
+        self.assertNotIn(b"/usr/bin/im.elf\0", hook)
 
-    def test_members_of_both_archives(self) -> None:
-        self.assertEqual(
-            list(tar_members(self.out["default"] / "card/MLV2.TAR")), DEFAULT_MEMBERS
-        )
+    def test_a_build_without_the_companions_makes_the_loader_and_no_package(
+        self,
+    ) -> None:
+        out = self.out["loader only"]
+        for name in ("core.bin", "mlv2.req", "mlv2_guard_arm", "TestMod.mod"):
+            self.assertTrue((out / name).is_file(), name)
+        self.assertFalse((out / "card").exists())
+        self.assertFalse((out / "companion").exists())
+
+    def test_members_of_the_joint_archive(self) -> None:
         members = tar_members(self.out["joint"] / "card/MLV2.TAR")
         self.assertEqual(list(members), JOINT_MEMBERS)
         source = Path(os.environ["MLV2_WIFISYNC_MOD"]).read_bytes()

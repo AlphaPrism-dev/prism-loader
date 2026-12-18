@@ -3,7 +3,8 @@
 # Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203|ilce_7m3|ilce_7rm3a|ilce_7rm4a|zv_e10|rx100m7] [--phase-b-archive FILE]
 # MLV2_MODS_ROOT names the folder with the released mods, for example a prism-mods checkout's mods/. Without it
 # the SD package looks in mods/ of the project root.
-# MLV2_ILCE6400_FORM=joint (ilce_6400 only) builds the SD autostart package for ILCE-6400 FW 2.00. It needs:
+# MLV2_ILCE6400_FORM=joint (ilce_6400 only) builds the SD autostart package for ILCE-6400 FW 2.00. An ilce_6400
+# build without it is refused, unless CI_SKIP_SYSROOT=1 leaves the SD package out. The joint form needs:
 #   MLV2_COMPACT_LIBC  this camera's own libc-2.11.2.so (/lib in nflasha7), with its ld-linux.so.3 in the same
 #                      folder. Both are checked by SHA-256. The package takes only the small guard linked
 #                      against them: the static guard does not fit the camera's 1 MiB /tmp_bt.
@@ -62,6 +63,11 @@ if [[ -n "$FORM" ]]; then
         exit 2
     fi
     sd_pkg=(--wifisync "$MLV2_WIFISYNC_MOD")
+elif [[ ( "$TARGET" == ilce_6400 || "$TARGET" == a6400 ) && "${CI_SKIP_SYSROOT:-0}" != 1 ]]; then
+    echo "The ilce_6400 SD package needs MLV2_ILCE6400_FORM=joint: without it the package would take the static" \
+        "guard, which does not fit the camera's 1 MiB /tmp_bt. See docs/ILCE6400_SD_AUTOSTART.md." \
+        "CI_SKIP_SYSROOT=1 builds the loader without an SD package." >&2
+    exit 2
 fi
 if [[ "$TARGET" == "rx100m7" ]]; then
     if [[ -z "$phase_b_archive" ]]; then

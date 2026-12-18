@@ -116,10 +116,11 @@ def build_mlv2_sd_package(
 
     guard_path = build / "companion/mlv2_guard_compact.elf"
     if not guard_path.is_file():
-        if wifisync_data is not None:
+        if norm_target == "ilce_6400":
             raise ValueError(
-                f"No {guard_path}: the joint form needs the small guard, which build_wsl.sh links against the "
-                "camera's libc (MLV2_COMPACT_LIBC); the static guard does not fit /tmp_bt"
+                f"No {guard_path}: the ILCE-6400 package needs the small guard, which build_wsl.sh links against "
+                "the camera's libc (MLV2_ILCE6400_FORM=joint with MLV2_COMPACT_LIBC); the static guard does not "
+                "fit /tmp_bt"
             )
         guard_path = build / "mlv2_guard_arm"
     members = {
