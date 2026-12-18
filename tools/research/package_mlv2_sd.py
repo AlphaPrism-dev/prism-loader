@@ -29,7 +29,15 @@ def build_mlv2_sd_package(
         "a7c_203": "ilce_7c_203",
         "a7m3": "ilce_7m3",
     }.get(target, target)
-    if norm_target not in ("ilce_6400", "ilce_6400a", "ilce_6100", "ilce_7c", "ilce_7c_203", "ilce_7m3", "ilce_7rm4a"):
+    if norm_target not in (
+        "ilce_6400",
+        "ilce_6400a",
+        "ilce_6100",
+        "ilce_7c",
+        "ilce_7c_203",
+        "ilce_7m3",
+        "ilce_7rm4a",
+    ):
         raise ValueError(f"Unsupported SD package target: {target!r}")
 
     guard_path = build / "companion/mlv2_guard_compact.elf"
@@ -48,7 +56,9 @@ def build_mlv2_sd_package(
         except ImportError:
             resolve_required_mod_paths = None
         if resolve_required_mod_paths is not None:
-            mod_list, _auto_deps = resolve_required_mod_paths(mod_list, target_id=norm_target)
+            mod_list, _auto_deps = resolve_required_mod_paths(
+                mod_list, target_id=norm_target
+            )
     if mod_list or dir_list:
         for mod_path in mod_list:
             members[mod_path.name] = mod_path.read_bytes()
@@ -60,14 +70,23 @@ def build_mlv2_sd_package(
         # No released mods for this body yet (E0828): the build's three hookless demo mods.
         for name in ("HelloA7M3.mod", "HelloAction.mod", "HelloOptions.mod"):
             members[name] = (build / name).read_bytes()
-    elif norm_target in ("ilce_6400a", "ilce_6100", "ilce_7c", "ilce_7c_203", "ilce_7m3"):
-        mod_dir = PROJECT_ROOT / {
-            "ilce_6400a": "mods/ilce_6400a",
-            "ilce_6100": "mods/ilce_6100",
-            "ilce_7c": "mods/focus_bracket_a7c",
-            "ilce_7c_203": "mods/ilce_7c_203",
-            "ilce_7m3": "mods/ilce_7m3",
-        }[norm_target]
+    elif norm_target in (
+        "ilce_6400a",
+        "ilce_6100",
+        "ilce_7c",
+        "ilce_7c_203",
+        "ilce_7m3",
+    ):
+        mod_dir = (
+            PROJECT_ROOT
+            / {
+                "ilce_6400a": "mods/ilce_6400a",
+                "ilce_6100": "mods/ilce_6100",
+                "ilce_7c": "mods/focus_bracket_a7c",
+                "ilce_7c_203": "mods/ilce_7c_203",
+                "ilce_7m3": "mods/ilce_7m3",
+            }[norm_target]
+        )
         excluded = {"UsbStreamingTest.mod"}
         if not include_arrivederci:
             excluded.add("Arrivederci.mod")
@@ -84,8 +103,16 @@ def build_mlv2_sd_package(
         if not icon.is_file():
             icon = PROJECT_ROOT / "mods/mods_tab_look/mods_tab_icon.rle"
         verified_assets = (
-            ("MenuTouchFull.mod", touch, "01e64ae70e8ae82ad8fa87ef6db35abdb86203891de3e211b2d43d149352c821"),
-            ("ModsTabIcon.rle", icon, "1690720dce59a39505284190f049425e8fcceef3c6c302288c19b3ff17ae0fc6"),
+            (
+                "MenuTouchFull.mod",
+                touch,
+                "01e64ae70e8ae82ad8fa87ef6db35abdb86203891de3e211b2d43d149352c821",
+            ),
+            (
+                "ModsTabIcon.rle",
+                icon,
+                "1690720dce59a39505284190f049425e8fcceef3c6c302288c19b3ff17ae0fc6",
+            ),
         )
         for member_name, path, expected in verified_assets:
             data = path.read_bytes()
@@ -118,7 +145,9 @@ def build_mlv2_sd_package(
     script_text = f"{header}\nset -- {digest}\n{body}"
 
     dest_tar = card_out if card_out is not None else (build / "card/MLV2.TAR")
-    dest_sh = script_out if script_out is not None else (build / "companion/mlv2_sd_boot.sh")
+    dest_sh = (
+        script_out if script_out is not None else (build / "companion/mlv2_sd_boot.sh")
+    )
     dest_tar.parent.mkdir(parents=True, exist_ok=True)
     dest_sh.parent.mkdir(parents=True, exist_ok=True)
     with dest_tar.open("wb") as output:
@@ -140,7 +169,19 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument(
         "--target",
-        choices=("ilce_6400", "ilce_6400a", "ilce_6100", "a6100", "ilce_7c", "a7c", "ilce_7c_203", "a7c_203", "ilce_7m3", "a7m3", "ilce_7rm4a"),
+        choices=(
+            "ilce_6400",
+            "ilce_6400a",
+            "ilce_6100",
+            "a6100",
+            "ilce_7c",
+            "a7c",
+            "ilce_7c_203",
+            "a7c_203",
+            "ilce_7m3",
+            "a7m3",
+            "ilce_7rm4a",
+        ),
         default="ilce_6400",
     )
     parser.add_argument(
