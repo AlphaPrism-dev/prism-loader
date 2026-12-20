@@ -35,7 +35,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#if defined(MLV2_TARGET_ILCE7RM4A) && !defined(MLV2_FREEZE_SKIP_COMM)
+#if (defined(MLV2_TARGET_ILCE7RM4) || defined(MLV2_TARGET_ILCE7RM4A)) && !defined(MLV2_FREEZE_SKIP_COMM)
 #define MLV2_FREEZE_SKIP_COMM "psm_dig_level_m"   /* see kernel_resident() */
 #endif
 
@@ -110,6 +110,15 @@
 #define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0xa8b2f8u)
 #define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0xa8b278u)
 #define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0xa8b2f8u)
+#elif defined(MLV2_TARGET_ILCE7RM4)
+/* ILCE-7RM4 1.20 viewUnified2.so 62a1c219... (E2600001, ilce7rm4_layout.py); ILCE-6400 hook bytes. */
+#define HOOK_SET_ROOT         (REF_VIEW_BASE + 0x6d7ab4u)
+#define HOOK_REFRESH          (REF_VIEW_BASE + 0x6d7ef8u)
+#define HOOK_OPEN_ITEM        (REF_VIEW_BASE + 0x6d84bcu)
+#define RECT_TBL1_SLOT6       (REF_VIEW_BASE + 0x8d93e4u)
+#define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0x8d9464u)
+#define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0x8d93e4u)
+#define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0x8d9464u)
 #elif defined(MLV2_TARGET_ILCE7RM4A)
 /* ILCE-7RM4A 1.13 viewUnified2.so d838dd8d... (E0828, ilce7rm4a_layout.py); ILCE-6400 hook bytes. */
 #define HOOK_SET_ROOT         (REF_VIEW_BASE + 0x6e22e4u)

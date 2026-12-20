@@ -1,0 +1,42 @@
+{
+  "layout": "reference_layout_ilce7rm4.txt",
+  "layout_sha256": "0fdfec1c2d32a2952edae73013c6da28e8535d3f462a28e400c9092208de8ae2",
+  "method": "anonymous bss of the last PT_LOAD: page_up(p_vaddr+p_memsz) - page_up(p_vaddr+p_filesz)",
+  "libraries": {
+    "libbackup.so": {
+      "path": "/usr/lib/libbackup.so",
+      "anon_bss": 0,
+      "elf_sha256": "42729ac13bb10209ae77fb445168cfb21629826b2f8ca45e5f87b7a04b381f5d"
+    },
+    "libtestcmd.so": {
+      "path": "/usr/lib/libtestcmd.so",
+      "anon_bss": 0,
+      "elf_sha256": "ec48b60a6714d669001678913d9f23f17caa7154d56c67de8c5a08461fa5a49c"
+    },
+    "libSysDef.so": {
+      "path": "/usr/lib/libSysDef.so",
+      "anon_bss": 0,
+      "elf_sha256": "377b9e772ec9ed9a969dc82699e179064f2accc6bc840a5547f5a06dcf22ffad"
+    },
+    "libObj.so": {
+      "path": "/usr/lib/libObj.so",
+      "anon_bss": 258048,
+      "elf_sha256": "5b3a17ca22a959e369f65884690b115584b69921859278303b700aee22919999"
+    },
+    "libmpr.so": {
+      "path": "/usr/lib/libmpr.so",
+      "anon_bss": 9232384,
+      "elf_sha256": "29b92c22d5bfc55b86de69db3ff9e2f290e7e9fdad9f6a9c8357dec01b557152"
+    },
+    "viewUnified2.so": {
+      "path": "/usr/lib/viewUnified2.so",
+      "anon_bss": 557056,
+      "elf_sha256": "62a1c21941e54c40e6840a5866d05df1b534f54b9af4e8eb416505b09a7c2e9e"
+    },
+    "CautionConfig.so": {
+      "path": "/usr/lib/CautionConfig.so",
+      "anon_bss": 1073152,
+      "elf_sha256": "c4c4990b840446be19c2c2c3887c8c4bf8d6865ba3c250609fdff3e0a78b9774"
+    }
+  }
+}
