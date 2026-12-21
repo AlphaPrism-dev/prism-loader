@@ -1448,7 +1448,7 @@ static void patch_code_words(uint32_t addr, const uint8_t *src, uint32_t len) {
 
 static int hooks_revert(Mod *m, uint32_t upto) {
     int failed = 0;
-    for (uint32_t h = 0; h < upto; h++) {
+    for (uint32_t h = upto; h-- > 0; ) {
         Hook *hk = &m->hooks[h];
         void *target = (void *)hk->target;
         if (!ml_memcmp(target, hk->orig, hk->size)) continue;
