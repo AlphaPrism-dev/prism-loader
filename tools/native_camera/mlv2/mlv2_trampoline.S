@@ -183,17 +183,18 @@ ml_hook_open_item:
 
 #ifdef MLV2_TARGET_A7C_203
 .global ml_hook_auto_boot
+.global mlv2_ev_push_va
 .extern ml_auto_boot
 
-/* One-shot cold-boot trampoline for libObj.so EventManager::push (a7c_203).
- * On the first UI event, ml_auto_boot atomically claims mlv2_slot (0->1),
- * restores the original 16-byte EventManager::push prologue + icache flush,
- * loads core.bin, and runs headless core_before_set_root(0, 0) to start AUTO_ON
- * mods without waiting for MENU. Then replays the original 16-byte prologue. */
+/* One-shot/retrying cold-boot trampoline for libObj.so EventManager::push (a7c_203).
+ * On UI events, ml_auto_boot probes core_before_set_root(0, 1) (throttled to 1 Hz, up to
+ * 30 s) until mod storage is ready, atomically restores the stock 16-byte EventManager::push
+ * prologue + icache flush BEFORE starting AUTO_ON mods, and calls core_before_set_root(0, 0).
+ * Then replays the original 16-byte prologue. */
 .thumb_func
 ml_hook_auto_boot:
     push {r0, r1, r2, r3, lr}
-    ldr r0, 5f
+    ldr r0, mlv2_ev_push_va
     bl ml_auto_boot
     pop {r0, r1, r2, r3, lr}
     /* Original 16 bytes at libObj.so + 0x8a1894:
@@ -209,6 +210,6 @@ ml_hook_auto_boot:
     ldr.w ip, 6f
     bx ip
 .align 2
-5:  .word MLV2_LIBOBJ_BASE + HOOK_EV_PUSH_OFF
-6:  .word MLV2_LIBOBJ_BASE + HOOK_EV_PUSH_OFF + 0x11
+mlv2_ev_push_va: .word MLV2_LIBOBJ_BASE + HOOK_EV_PUSH_OFF
+6:               .word MLV2_LIBOBJ_BASE + HOOK_EV_PUSH_OFF + 0x11
 #endif

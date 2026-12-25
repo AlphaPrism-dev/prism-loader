@@ -129,6 +129,8 @@ class Cam:
         m.hook_add(uc.UC_HOOK_CODE, self.code)
         self.resume = {}
         self.stub_ev_push = True
+        self.clock_sec = 22
+        self.mods_mounted = True
 
     def u32(self, a):
         return struct.unpack('<I', self.m.mem_read(a, 4))[0]
@@ -188,7 +190,7 @@ class Cam:
             m.reg_write(A.UC_ARM_REG_R0, v & 0xFFFFFFFF)
         if n == 5:
             path, flags = self.cstr(r[0]), r[1]
-            is_dir = path in ('/tmp_bt/mods', '/tmp_bt/mods/')
+            is_dir = self.mods_mounted and path in ('/tmp_bt/mods', '/tmp_bt/mods/')
             if path in self.files or is_dir or (flags & 0x40):
                 if flags & 0x40 and path not in self.files:
                     self.files[path] = b''
@@ -250,6 +252,9 @@ class Cam:
             out(0)
         elif n == 242:
             m.mem_write(r[2], struct.pack('<I', 1))
+            out(0)
+        elif n == 263:
+            m.mem_write(r[1], struct.pack('<II', self.clock_sec, 0))
             out(0)
         else:
             print('unhandled syscall', n)
@@ -516,6 +521,45 @@ cam5.refresh()
 check(cam5.u32(cam5.root + 8) == 7 and cam5.u32(ab_base + TSYMS['t_counter']) == 1 and
       (ROWS + VALUE, 'ON') in cam5.texts,
       'subsequent MENU open attaches Mods tab and keeps AUTO_ON mod ON without double-toggle')
+
+# ---- 11. delayed SD-mount retry (1 Hz throttle -> restores EventManager::push & starts AUTO_ON once mounted) ----
+cam6 = Cam({'/tmp_bt/mods/TestMod.mod': bytes(auto_mod)})
+cam6.files.pop('/tmp_bt/mlv2/sd-managed', None)
+cam6.stub_ev_push = False
+cam6.mods_mounted = False
+cam6.clock_sec = 22
+ev_patch = JUMP + struct.pack('<I', ab_entry) + b'\x00\xbf' * 4
+cam6.m.mem_write(ev_va, ev_patch)
+cam6.m.mem_write(ev_va + 16, bytes.fromhex('5a2004b0bde8f081'))
+check(cam6.call(ev_va, 0x3E000100, 0x3E000200, 1) == 0x5A, 'delayed-SD probe 1 returned 0x5a')
+check(bytes(cam6.m.mem_read(ev_va, 16)) == ev_patch and 'auto_on' not in cam6.log(),
+      'unmounted SD: EventManager::push stays armed, no premature auto_on')
+cam6.mods_mounted = True
+# Same second (clock_sec == 22): 1 Hz throttle skips probe without restoring.
+check(cam6.call(ev_va, 0x3E000100, 0x3E000200, 1) == 0x5A and bytes(cam6.m.mem_read(ev_va, 16)) == ev_patch,
+      '1 Hz throttle skips retry within the same second')
+# Next second (clock_sec == 23): probe sees mounted dir, restores EventManager::push, runs AUTO_ON.
+cam6.clock_sec = 23
+check(cam6.call(ev_va, 0x3E000100, 0x3E000200, 1) == 0x5A, 'delayed-SD retry at t+1s returned 0x5a')
+check(bytes(cam6.m.mem_read(ev_va, 16)) == ORIG_EV_PUSH and 'auto_on' in cam6.log(),
+      'delayed-SD retry restored EventManager::push and started AUTO_ON mod')
+ab6_base = cam6.mod_base()
+check(cam6.u32(ab6_base + TSYMS['t_counter']) == 1, 'delayed-SD AUTO_ON mod ran on() once')
+
+# ---- 12. early MENU press while auto-boot is still retrying restores EventManager::push cleanly ----
+cam7 = Cam({'/tmp_bt/mods/TestMod.mod': bytes(auto_mod)})
+cam7.files.pop('/tmp_bt/mlv2/sd-managed', None)
+cam7.stub_ev_push = False
+cam7.mods_mounted = False
+cam7.clock_sec = 22
+cam7.m.mem_write(ev_va, ev_patch)
+cam7.m.mem_write(ev_va + 16, bytes.fromhex('5a2004b0bde8f081'))
+cam7.call(ev_va, 0x3E000100, 0x3E000200, 1)
+check(bytes(cam7.m.mem_read(ev_va, 16)) == ev_patch, 'early-MENU setup: EventManager::push still armed')
+cam7.mods_mounted = True
+cam7.open_mods()
+check(bytes(cam7.m.mem_read(ev_va, 16)) == ORIG_EV_PUSH and cam7.u32(cam7.root + 8) == 7,
+      'early MENU press restored EventManager::push before loading mods and attached Mods tab')
 
 print('core log:', cam.log().replace('\n', ' | '))
 print('RESULT', 'FAIL' if fails else 'PASS', len(fails))
