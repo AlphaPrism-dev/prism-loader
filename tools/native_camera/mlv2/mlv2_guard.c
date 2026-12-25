@@ -83,6 +83,9 @@
 #define RECT_TBL2_SLOT6       (REF_VIEW_BASE + 0xa004e0u)
 #define RECT_TBL1_SLOT6_FW200 (REF_VIEW_BASE + 0xa00460u)
 #define RECT_TBL2_SLOT6_FW200 (REF_VIEW_BASE + 0xa004e0u)
+#define REF_LIBOBJ_BASE       0x05d18000u
+#define HOOK_EV_PUSH          (REF_LIBOBJ_BASE + 0x008a1894u)
+#define MLV2_AUTO_BOOT_EVPUSH 1
 #elif defined(MLV2_TARGET_ILCE7M3)
 /* ILCE-7M3 4.04 viewUnified2.so f561a1e5... (E0807, ilce7m3_layout.py). */
 #define HOOK_SET_ROOT         (REF_VIEW_BASE + 0x5828cau)
@@ -166,6 +169,11 @@ static const unsigned char orig_rect_prefix[48] = {
     0x69, 0x01, 0x00, 0x00, 0x5b, 0x00, 0x42, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x5b, 0x00, 0x42, 0x00};
 static const unsigned char orig_rect[8] = {0};
 static const unsigned char patch_rect[8] = {0x15, 0x02, 0x00, 0x00, 0x5b, 0x00, 0x42, 0x00};
+#ifdef MLV2_AUTO_BOOT_EVPUSH
+static const unsigned char orig_ev_push[16] = {
+    0x2d, 0xe9, 0xf0, 0x41, 0x84, 0xb0, 0x04, 0x46,
+    0x02, 0xaf, 0x08, 0x46, 0x0d, 0x46, 0x16, 0x46};
+#endif
 
 /* Target process. MLV2_HOST_TEST builds (host test harness only) take the PID from MLV2_PID and
  * the PC register index of the host ABI; camera builds are fixed to im.elf (PID 149), ARM r15. */
@@ -175,7 +183,10 @@ static const unsigned char patch_rect[8] = {0x15, 0x02, 0x00, 0x00, 0x5b, 0x00, 
 #define PC_INDEX 15 /* ARM r15 */
 #endif
 static char proc_dir[32];
-static uint32_t view_bias, testcmd_bias;   /* runtime base - reference base */
+static uint32_t view_bias, testcmd_bias, libobj_bias;   /* runtime base - reference base */
+#ifdef MLV2_AUTO_BOOT_EVPUSH
+static int has_libobj;
+#endif
 #define SHIM_AT   (SHIM_ADDR + testcmd_bias)
 #define V(a)      ((uint32_t)(a) + view_bias)
 static char proc_path_buf[64];
@@ -358,14 +369,16 @@ struct patch { uint32_t addr, size; const unsigned char *from, *to; };
 
 /* ARM user_regs: r0..r15, cpsr, orig_r0. Refuse when a thread is paused strictly inside a hook
  * window (its first instruction is fine: it then executes the new branch) or inside the cave. */
-static int pcs_clear(void) {
-    const uint32_t win[4][2] = {{V(HOOK_SET_ROOT), 16}, {V(HOOK_REFRESH), 16}, {V(HOOK_OPEN_ITEM), 12}, {SHIM_AT, SHIM_CAP}};
+static int pcs_clear(uint32_t ev_push_addr) {
+    const uint32_t win[5][2] = {{V(HOOK_SET_ROOT), 16}, {V(HOOK_REFRESH), 16}, {V(HOOK_OPEN_ITEM), 12},
+                                {SHIM_AT, SHIM_CAP}, {ev_push_addr, ev_push_addr ? 16u : 0u}};
+    unsigned nwin = ev_push_addr ? 5u : 4u;
     for (unsigned i = 0; i < tid_count; i++) {
         unsigned long regs[64];
         if (ptrace(PTRACE_GETREGS, tids[i], 0, regs)) return -17;
         uint32_t pc = (uint32_t)regs[PC_INDEX] & ~1u;
-        for (unsigned w = 0; w < 4; w++) {
-            uint32_t lo = win[w][0] + (w < 3 ? 1u : 0u);
+        for (unsigned w = 0; w < nwin; w++) {
+            uint32_t lo = win[w][0] + (w != 3 ? 1u : 0u);
             if (pc >= lo && pc < win[w][0] + win[w][1]) {
                 printf("BUSY tid=%d pc=%08x\n", (int)tids[i], pc);
                 return -17;
@@ -442,6 +455,14 @@ static int find_target(void) {
     if (!is_im || !vb || !tb) return -1;
     view_bias = vb - REF_VIEW_BASE;
     testcmd_bias = tb - REF_TESTCMD_BASE;
+    libobj_bias = 0u;
+#ifdef MLV2_AUTO_BOOT_EVPUSH
+    {
+        uint32_t ob = lib_base("libObj.so");
+        has_libobj = ob != 0u;
+        if (has_libobj) libobj_bias = ob - REF_LIBOBJ_BASE;
+    }
+#endif
     return 0;
 }
 
@@ -466,6 +487,12 @@ static int file_fnv(const char *path) {
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 3 && !strcmp(argv[1], "fnv")) return file_fnv(argv[2]);
+    int no_auto_boot = 0;
+    if (argc == 4 && !strcmp(argv[3], "--no-auto-boot")) {
+        no_auto_boot = 1;
+        argc = 3;
+    }
+    (void)no_auto_boot;
     int op = argc == 3 ? (!strcmp(argv[1], "check") ? 0 : !strcmp(argv[1], "install") ? 1 :
                           !strcmp(argv[1], "upgrade") ? 2 :
 #ifdef MLV2_DIAG_RESTORE
@@ -486,7 +513,7 @@ int main(int argc, char **argv) {
         ok = fread(&nrel, 4, 1, f) == 1 && nrel <= MAX_RELOCS && fread(rel, 4, nrel, f) == nrel;
     for (uint32_t i = 0; ok && i < nrel; i++) {
         uint32_t off = rel[i] & 0x3fffffffu;
-        ok = off >= 4u && off + 4u <= h[3] && !(off & 3u) && (rel[i] >> 30) <= 1u;
+        ok = off >= 4u && off + 4u <= h[3] && !(off & 3u) && (rel[i] >> 30) <= 2u;
     }
     if (!ok || fgetc(f) != EOF || fnv(shim, h[3]) != h[7] || memcmp(shim, zeros, 4)) {
         if (f) fclose(f);
@@ -502,9 +529,9 @@ int main(int argc, char **argv) {
     }
     printf("TARGET %s view_bias=%08x testcmd_bias=%08x\n", proc_dir, view_bias, testcmd_bias);
     for (uint32_t i = 0; i < nrel; i++) {
-        uint32_t off = rel[i] & 0x3fffffffu, w;
+        uint32_t off = rel[i] & 0x3fffffffu, w, kind = rel[i] >> 30;
         memcpy(&w, shim + off, 4);
-        w += (rel[i] >> 30) ? view_bias : testcmd_bias;
+        w += (kind == 0u) ? testcmd_bias : (kind == 1u) ? view_bias : libobj_bias;
         memcpy(shim + off, &w, 4);
     }
     for (int i = 4; i < 7; i++) h[i] += testcmd_bias;
@@ -537,7 +564,7 @@ int main(int argc, char **argv) {
      * holds patch_rect, leaving the shim cave (inert: nothing jumps to it) in place. */
     if (op == 3) {
         if (strcmp(state, "v2") || strcmp(cave, "shim")) { printf("RESTORE_REFUSED state=%s cave=%s\n", state, cave); result = -18; goto done; }
-        if ((result = pcs_clear())) goto done;
+        if ((result = pcs_clear(0u))) goto done;
         struct patch plan[3] = {
             {V(HOOK_SET_ROOT), 16, v2_sr, orig_set_root},
             {V(HOOK_REFRESH), 16, v2_rf, orig_refresh},
@@ -581,7 +608,34 @@ int main(int argc, char **argv) {
             readmem(fd, rect2_addr - 48u, pre2, 48)) { result = -11; goto done; }
         if (memcmp(pre1, orig_rect_prefix, 48) || memcmp(pre2, orig_rect_prefix, 48)) { result = -14; goto done; }
     }
-    if ((result = pcs_clear())) goto done;
+    uint32_t ev_va = 0u;
+    unsigned char v2_ev[16];
+#ifdef MLV2_AUTO_BOOT_EVPUSH
+    if (op == 1 && !no_auto_boot) {
+        uint32_t ab_entry = 0u;
+        if (h[3] >= 16u) memcpy(&ab_entry, shim + 12, 4);
+        if (!has_libobj) {
+            printf("AUTO_BOOT skipped=no_libobj\n");
+        } else if (!(ab_entry & 1u) || ab_entry < SHIM_AT || ab_entry >= SHIM_AT + h[3]) {
+            printf("AUTO_BOOT skipped=bad_entry\n");
+        } else {
+            uint32_t cand = HOOK_EV_PUSH + libobj_bias;
+            unsigned char cur_ev[16];
+            if (!mapped(cand, 16u, "/libObj.so", "x") || readmem(fd, cand, cur_ev, 16)) {
+                printf("AUTO_BOOT skipped=ev_unmapped\n");
+            } else if (memcmp(cur_ev, orig_ev_push, 16)) {
+                printf("AUTO_BOOT skipped=ev_mismatch\n");
+            } else {
+                static const unsigned char head[4] = {0xdf, 0xf8, 0x00, 0xf0};
+                memcpy(v2_ev, head, 4);
+                memcpy(v2_ev + 4, &ab_entry, 4);
+                memcpy(v2_ev + 8, "\x00\xbf\x00\xbf\x00\xbf\x00\xbf", 8);
+                ev_va = cand;
+            }
+        }
+    }
+#endif
+    if ((result = pcs_clear(ev_va))) goto done;
 
 #ifdef MLV2_SKIP_POKE
     /* Diagnostic build only (BM-4.2 arm F): run the same freeze -> readback -> resume sequence
@@ -601,15 +655,23 @@ int main(int argc, char **argv) {
     changed = 1;
     printf("CAVE_ONLY shim=%08x..%08x hooks=stock rects=stock\n", SHIM_AT, SHIM_AT + h[3]);
 #else
-    struct patch plan[6] = {
+    struct patch plan[7] = {
         {SHIM_AT, h[3], zeros, shim},
         {rect1_addr, 8, rect_from, patch_rect},
         {rect2_addr, 8, rect_from, patch_rect},
         {V(HOOK_SET_ROOT), 16, op == 1 ? orig_set_root : v1_sr, v2_sr},
         {V(HOOK_REFRESH), 16, op == 1 ? orig_refresh : v1_rf, v2_rf},
         {V(HOOK_OPEN_ITEM), 12, op == 1 ? orig_open_item : v1_oi, v2_oi},
+        {ev_va, 16,
+#ifdef MLV2_AUTO_BOOT_EVPUSH
+         orig_ev_push,
+#else
+         zeros,
+#endif
+         v2_ev},
     };
-    for (unsigned i = 0; i < 6; i++) {
+    unsigned nplan = ev_va ? 7u : 6u;
+    for (unsigned i = 0; i < nplan; i++) {
         if (poke(plan[i].addr, plan[i].to, plan[i].size) || readmem(fd, plan[i].addr, buffer, plan[i].size) ||
             memcmp(buffer, plan[i].to, plan[i].size)) {
             int rb = 0;
@@ -622,6 +684,11 @@ int main(int argc, char **argv) {
     changed = 1;
     printf("%s shim=%08x..%08x hooks=%08x,%08x,%08x\n", op == 1 ? "INSTALLED" : "UPGRADED",
            SHIM_AT, SHIM_AT + h[3], h[4], h[5], h[6]);
+    if (ev_va) {
+        uint32_t ab_entry = 0u;
+        memcpy(&ab_entry, v2_ev + 4, 4);
+        printf("AUTO_BOOT armed ev_push=%08x entry=%08x\n", ev_va, ab_entry);
+    }
 #endif
 done:
     if (op) { int r = resume(); if (!result) result = r; }

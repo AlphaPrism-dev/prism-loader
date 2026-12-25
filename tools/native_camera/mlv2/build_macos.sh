@@ -57,6 +57,7 @@ common=(
     -fomit-frame-pointer -Wall -Wextra -Werror -Wno-unused-parameter
 )
 target_defs=()
+RELOC_EXTRA=()
 if [[ "$TARGET" == "ilce_6400a" ]]; then
     target_defs=(-DMLV2_TARGET_ILCE6400A=1)
     SHIM_LD="$OUT/shim-target.ld"
@@ -84,6 +85,7 @@ elif [[ "$TARGET" == "a7c_203" ]]; then
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
     RELOC_VIEW=0x155f6000u
+    RELOC_EXTRA=(-DMLV2_LIBOBJ_BASE=0x05e18000u)
 elif [[ "$TARGET" == "ilce_7m3" ]]; then
     target_defs=(-DMLV2_TARGET_ILCE7M3=1 -mfpu=vfpv3-d16)
     SHIM_LD="$D/shim.ld"
@@ -142,9 +144,9 @@ fi
 "$LD" --build-id=none -T "$SHIM_LD" "$OUT/shim.o" "$OUT/tramp.o" -o "$OUT/shim.elf"
 
 "$CC" "${common[@]}" ${target_defs[@]+"${target_defs[@]}"} -fno-pic -DMLV2_SHIM_ADDR="$RELOC_SHIM" -DMLV2_VIEW_BASE="$RELOC_VIEW" \
-    -c "$D/shim.c" -o "$OUT/shim-reloc.o"
+    ${RELOC_EXTRA[@]+"${RELOC_EXTRA[@]}"} -c "$D/shim.c" -o "$OUT/shim-reloc.o"
 "$CC" "${common[@]}" ${target_defs[@]+"${target_defs[@]}"} -fno-pic -DMLV2_SHIM_ADDR="$RELOC_SHIM" -DMLV2_VIEW_BASE="$RELOC_VIEW" \
-    -c "$D/mlv2_trampoline.S" -o "$OUT/tramp-reloc.o"
+    ${RELOC_EXTRA[@]+"${RELOC_EXTRA[@]}"} -c "$D/mlv2_trampoline.S" -o "$OUT/tramp-reloc.o"
 "$LD" --build-id=none -T "$OUT/shim-reloc.ld" "$OUT/shim-reloc.o" "$OUT/tramp-reloc.o" -o "$OUT/shim-reloc.elf"
 
 if "$OBJDUMP" -d "$OUT/shim.elf" | grep -qE "<(memcpy|memset|__aeabi_[a-z]*div[a-z]*)>"; then

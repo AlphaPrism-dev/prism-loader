@@ -13,11 +13,38 @@ __attribute__((section(".text.slot"), used)) const volatile uint32_t mlv2_slot =
 /* Both words move with their base when the guard relocates the shim (package.py records them). */
 __attribute__((section(".text.slotb"), used)) const volatile uint32_t mlv2_view_bias = MLV2_VIEW_BASE - MLV2_REF_VIEW_BASE;
 __attribute__((section(".text.slotb"), used)) const volatile uint32_t mlv2_testcmd_bias = MLV2_SHIM_ADDR - MLV2_REF_SHIM_ADDR;
+#ifdef MLV2_TARGET_A7C_203
+extern void ml_hook_auto_boot(void);
+/* Fixed +12 word in shim.bin (relocated by testcmd_bias) so mlv2_guard can arm one-shot auto-boot
+ * without changing the ML2Q v2 request header. */
+__attribute__((section(".text.slotb"), used)) const volatile uint32_t mlv2_auto_boot_entry = (uint32_t)ml_hook_auto_boot;
+#endif
 
+static ShimState *shim_state_alloc(void) {
+    volatile uint32_t *slot = (volatile uint32_t *)&mlv2_slot;
+    uint32_t m = ml_mmap_rwx(4096u);
+    if (!m) return 0;
+    if (ml_make_rwx((uint32_t)slot, 4u) < 0) {
+        ml_munmap(m, 4096u);
+        return 0;
+    }
+    ShimState *s = (ShimState *)m;
+    ml_memset(s, 0, sizeof(*s));
+    s->magic = MLV2_SHIM_MAGIC;
+    s->view_bias = mlv2_view_bias;
+    s->testcmd_bias = mlv2_testcmd_bias;
+    s->layout_magic = MLV2_LAYOUT_MAGIC;
+    *slot = m;
+    return s;
+}
+
+__attribute__((noinline))
 static ShimState *shim_state(int create) {
     volatile uint32_t *slot = (volatile uint32_t *)&mlv2_slot;
-    ShimState *s = (ShimState *)*slot;
-    if (s && s->magic == MLV2_SHIM_MAGIC) {
+    uint32_t raw = *slot;
+    if (raw == 1u) return 0; /* one-shot auto-boot in progress */
+    ShimState *s = (ShimState *)raw;
+    if (raw >= 0x1000u && s->magic == MLV2_SHIM_MAGIC) {
         if (s->layout_magic != MLV2_LAYOUT_MAGIC) {      /* state from an older shim */
             s->view_bias = mlv2_view_bias;
             s->testcmd_bias = mlv2_testcmd_bias;
@@ -26,20 +53,7 @@ static ShimState *shim_state(int create) {
         return s;
     }
     if (!create) return 0;
-    uint32_t m = ml_mmap_rwx(4096u);
-    if (!m) return 0;
-    if (ml_make_rwx((uint32_t)&mlv2_slot, 4u) < 0) {
-        ml_munmap(m, 4096u);
-        return 0;
-    }
-    s = (ShimState *)m;
-    ml_memset(s, 0, sizeof(*s));
-    s->magic = MLV2_SHIM_MAGIC;
-    s->view_bias = mlv2_view_bias;
-    s->testcmd_bias = mlv2_testcmd_bias;
-    s->layout_magic = MLV2_LAYOUT_MAGIC;
-    *slot = m;
-    return s;
+    return shim_state_alloc();
 }
 
 static void shim_try_core(ShimState *s) {
@@ -95,3 +109,50 @@ int ml_before_enter(uint32_t menu, uint32_t leaf) {
     ShimState *s = shim_state(0);
     return (s && s->before_enter) ? s->before_enter(menu, leaf) : -1;
 }
+
+#ifdef MLV2_TARGET_A7C_203
+void ml_auto_boot(uint32_t ev_push_va) {
+    volatile uint32_t *slot = (volatile uint32_t *)&mlv2_slot;
+    if (*slot != 0u) return;
+    if (ml_make_rwx((uint32_t)slot, 4u) < 0) return;
+
+    /* Atomic one-shot claim: 0 -> 1 (sentinel: auto-boot in progress). */
+    uint32_t prev = 0u, status = 0u;
+    __asm__ volatile(
+        "1:\n\t"
+        "ldrex %0, [%2]\n\t"
+        "cmp %0, #0\n\t"
+        "bne 2f\n\t"
+        "strex %1, %3, [%2]\n\t"
+        "cmp %1, #0\n\t"
+        "bne 1b\n\t"
+        "2:\n\t"
+        : "=&r"(prev), "=&r"(status)
+        : "r"(slot), "r"(1u)
+        : "cc", "memory");
+    if (prev != 0u) return;
+
+    /* Restore stock 16-byte EventManager::push prologue before loading core/mods
+     * so mods that hook EventManager::push (e.g. FilmSimulations.mod) see stock bytes. */
+    if (ev_push_va >= 0x00100000u && ml_make_rwx(ev_push_va, 16u) == 0) {
+        register uint32_t r0 __asm__("r0") = 0x41f0e92du;
+        register uint32_t r1 __asm__("r1") = 0x4604b084u;
+        register uint32_t r2 __asm__("r2") = 0x4608af02u;
+        register uint32_t r3 __asm__("r3") = 0x4616460du;
+        register uint32_t dst __asm__("r4") = ev_push_va;
+        __asm__ volatile("stmia %0, {r0, r1, r2, r3}"
+                         :
+                         : "r"(dst), "r"(r0), "r"(r1), "r"(r2), "r"(r3)
+                         : "memory");
+        ml_flush_all(ev_push_va, ev_push_va + 16u);
+    }
+
+    ShimState *s = shim_state_alloc();
+    if (!s) {
+        *slot = 0u;
+        return;
+    }
+    shim_try_core(s);
+    if (s->before_set_root) s->before_set_root(0u, 0u);
+}
+#endif

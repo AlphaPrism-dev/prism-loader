@@ -28,6 +28,10 @@
 #define HOOK_SET_ROOT_OFF  0x800bc0
 #define HOOK_REFRESH_OFF   0x800ff8
 #define HOOK_OPEN_ITEM_OFF 0x8015bc
+#ifndef MLV2_LIBOBJ_BASE
+#define MLV2_LIBOBJ_BASE   0x05d18000
+#endif
+#define HOOK_EV_PUSH_OFF   0x008a1894
 #elif defined(MLV2_TARGET_ILCE7M3)
 /* ILCE-7M3 4.04: initMenuDataForList, refresh and openLevel2Popup (E0807). */
 #define HOOK_SET_ROOT_OFF  0x5828ca
@@ -176,3 +180,35 @@ ml_hook_open_item:
     bx ip
 .align 2
 4:  .word MLV2_VIEW_BASE + HOOK_OPEN_ITEM_OFF + 0x09
+
+#ifdef MLV2_TARGET_A7C_203
+.global ml_hook_auto_boot
+.extern ml_auto_boot
+
+/* One-shot cold-boot trampoline for libObj.so EventManager::push (a7c_203).
+ * On the first UI event, ml_auto_boot atomically claims mlv2_slot (0->1),
+ * restores the original 16-byte EventManager::push prologue + icache flush,
+ * loads core.bin, and runs headless core_before_set_root(0, 0) to start AUTO_ON
+ * mods without waiting for MENU. Then replays the original 16-byte prologue. */
+.thumb_func
+ml_hook_auto_boot:
+    push {r0, r1, r2, r3, lr}
+    ldr r0, 5f
+    bl ml_auto_boot
+    pop {r0, r1, r2, r3, lr}
+    /* Original 16 bytes at libObj.so + 0x8a1894:
+     * push.w {r4, r5, r6, r7, r8, lr}; sub sp, #16; mov r4, r0;
+     * add r7, sp, #8; mov r0, r1; mov r5, r1; mov r6, r2 */
+    push.w {r4, r5, r6, r7, r8, lr}
+    sub sp, #16
+    mov r4, r0
+    add r7, sp, #8
+    mov r0, r1
+    mov r5, r1
+    mov r6, r2
+    ldr.w ip, 6f
+    bx ip
+.align 2
+5:  .word MLV2_LIBOBJ_BASE + HOOK_EV_PUSH_OFF
+6:  .word MLV2_LIBOBJ_BASE + HOOK_EV_PUSH_OFF + 0x11
+#endif

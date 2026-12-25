@@ -11,7 +11,7 @@ sys.path.insert(0, str(root))
 from tools.research.pack_mod import extract_elf_text, fnv1a_32  # noqa: E402
 
 SHIM_CAP = 2048
-SHIM_MOVE, VIEW_MOVE = 0x1000, 0x10000      # shim-reloc.elf: shim and view base moved by these
+SHIM_MOVE, VIEW_MOVE, LIBOBJ_MOVE = 0x1000, 0x10000, 0x100000  # shim-reloc.elf moves
 CORE_MAGIC, CORE_VERSION, CORE_MAX = 0x52434C4D, 2, 64 * 1024
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -44,6 +44,8 @@ for off in range(0, len(shim), 4):
         relocs.append(off)
     elif delta == VIEW_MOVE:
         relocs.append(off | 1 << 30)
+    elif delta == LIBOBJ_MOVE:
+        relocs.append(off | 2 << 30)
     else:
         raise SystemExit(f"shim word {off:#x} differs by {delta:#x}; not a relocatable address")
 
@@ -59,8 +61,9 @@ info = {
     "target": target_id,
     "shim": {"addr": hex(shim_addr), "bytes": len(shim), "cap": SHIM_CAP, "fnv1a_32": hex(fnv1a_32(shim)),
              "sha256": hashlib.sha256(shim).hexdigest(), "entries": {k: hex(v) for k, v in entries.items()},
-             "relocs": {"testcmd": [hex(r) for r in relocs if not r >> 30],
-                        "view": [hex(r & 0x3FFFFFFF) for r in relocs if r >> 30]}},
+             "relocs": {"testcmd": [hex(r) for r in relocs if (r >> 30) == 0],
+                        "view": [hex(r & 0x3FFFFFFF) for r in relocs if (r >> 30) == 1],
+                        "libobj": [hex(r & 0x3FFFFFFF) for r in relocs if (r >> 30) == 2]}},
     "core": {"bytes": len(core), "file_bytes": len(core_bin), "fnv1a_32": hex(fnv1a_32(core)),
              "sha256": hashlib.sha256(core_bin).hexdigest()},
 }
