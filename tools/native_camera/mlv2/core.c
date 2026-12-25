@@ -1076,7 +1076,36 @@ static void sd_acknowledge_stop(const Ctx *c) {
 }
 
 static uint32_t core_before_set_root(uint32_t menu, uint32_t root_addr) {
-    (void)menu;
+    if (!menu && root_addr == 1u) {
+        /* Auto-boot readiness probe (no mod starts yet): return 1 once mod storage is available. */
+        Ctx *c = ctx_get();
+        if (!c || sd_disabled(c)) return 1u;
+        int managed = ml_open(MLV2_SD_MANAGED, ML_O_RDONLY);
+        if (managed >= 0) { ml_close(managed); return 1u; }
+        const char *dirs = "/mnt/mmca1/mods\0/media/mmca1/mods\0/mnt/sd/mods\0/tmp_bt/mods\0";
+        for (const char *d = dirs; *d; ) {
+            int fd = ml_open(d, ML_O_RDONLY | ML_O_DIRECTORY);
+            if (fd >= 0) { ml_close(fd); return 1u; }
+            while (*d) d++;
+            d++;
+        }
+        return 0u;
+    }
+    if (!menu && !root_addr) {
+        Ctx *c = ctx_get();
+        if (!c || sd_disabled(c)) return 0;
+        rescan(c);
+        for (uint32_t i = 0; i < c->mod_count; i++) {
+            Mod *m = &c->mods[i];
+            if (m->present != 3) continue;
+            m->present = 1;
+            if (!m->enabled && !m->invalid) {
+                toggle_arg(m, is_action(m) ? 2 : 1);
+                ml_log("auto_on", m->enabled ? m->addr : 0u);
+            }
+        }
+        return 0;
+    }
     Node *root = (Node *)root_addr;
     if (!root || root_addr < 0x00100000u || (root->child_count != 6 && root->child_count != 7)) return root_addr;
     if (!root->vtable || (uint32_t)root->vtable < 0x00100000u || !root->children ||
