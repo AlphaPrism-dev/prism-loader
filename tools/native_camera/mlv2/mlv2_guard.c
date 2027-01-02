@@ -35,7 +35,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#if defined(MLV2_TARGET_ILCE7RM4A) && !defined(MLV2_FREEZE_SKIP_COMM)
+#if (defined(MLV2_TARGET_ILCE7RM4A) || \
+     (!defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && \
+      !defined(MLV2_TARGET_A7C) && !defined(MLV2_TARGET_A7C_203) && \
+      !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && \
+      !defined(MLV2_TARGET_ZVE10) && !defined(MLV2_HOST_TEST))) && \
+    !defined(MLV2_FREEZE_SKIP_COMM)
 #define MLV2_FREEZE_SKIP_COMM "psm_dig_level_m"   /* see kernel_resident() */
 #endif
 
