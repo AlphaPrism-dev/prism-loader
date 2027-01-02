@@ -28,9 +28,11 @@ VIEW = (LIB / 'viewUnified2.so').read_bytes()
 TESTCMD = (LIB / 'libtestcmd.so').read_bytes()
 if hashlib.sha256(VIEW).hexdigest() != L.FW203_VIEWUNIFIED2_SHA256 or hashlib.sha256(TESTCMD).hexdigest() != L.FW203_TESTCMD_SHA256:
     sys.exit('LIB_DIR is not the ILCE-7C FW 2.03 build')
-REF_VIEW, REF_TC = 0x155E6000, 0x05660000
+REF_VIEW, REF_TC, REF_LIBOBJ = 0x155E6000, 0x05660000, 0x05D18000
 HOOKS = {k: v['a7c_203'] for k, v in L.FW203_HOOKS.items()}
 RECTS = tuple(v['a7c_203'] for v in L.FW203_RECT_TABLES.values())
+EV_PUSH_OFF = L.FW203_LIBOBJ_EVENTS['event_push']['a7c_203'] & ~1
+ORIG_EV_PUSH = bytes.fromhex('2de9f04184b0044602af08460d461646')
 RX_FILESZ = 0xAE52D0
 RX = (RX_FILESZ + 0xFFF) & ~0xFFF
 PID = 162
@@ -44,24 +46,36 @@ def check(cond, msg):
 
 
 class Proc:
-    """The target: a sparse byte model of two library mappings."""
-    def __init__(self, view_base, tc_base, view_bytes=VIEW):
-        self.vb, self.tb = view_base, tc_base
+    """The target: a sparse byte model of two (or three, with libObj.so) library mappings."""
+    def __init__(self, view_base, tc_base, view_bytes=VIEW, libobj_base=None, ev_bytes=ORIG_EV_PUSH):
+        self.vb, self.tb, self.ob = view_base, tc_base, libobj_base
         self.view = bytearray(view_bytes[:RX_FILESZ])
         self.view += b'\0' * (RX - len(self.view))
         self.tc = bytearray(TESTCMD) + b'\0' * (0x3000 - len(TESTCMD))
+        self.ev_page_off = EV_PUSH_OFF & ~0xFFF
+        self.ev_page = bytearray(0x2000)
+        if ev_bytes is not None:
+            off = EV_PUSH_OFF - self.ev_page_off
+            self.ev_page[off:off + len(ev_bytes)] = ev_bytes
         self.tids = [PID, PID + 2, PID + 3]
 
     def maps(self):
-        return (f'{self.tb:08x}-{self.tb + 0x3000:08x} r-xp 00000000 fc:0f 2201       /usr/lib/libtestcmd.so\n'
-                f'{self.tb + 0x3000:08x}-{self.tb + 0xa000:08x} ---p 00003000 fc:0f 2201       /usr/lib/libtestcmd.so\n'
-                f'{self.vb:08x}-{self.vb + RX:08x} r-xp 00000000 fc:0f 2255       /usr/lib/viewUnified2.so\n'
-                f'{self.vb + RX:08x}-{self.vb + RX + 0x7000:08x} ---p 00ae6000 fc:0f 2255       /usr/lib/viewUnified2.so\n').encode()
+        lines = (f'{self.tb:08x}-{self.tb + 0x3000:08x} r-xp 00000000 fc:0f 2201       /usr/lib/libtestcmd.so\n'
+                 f'{self.tb + 0x3000:08x}-{self.tb + 0xa000:08x} ---p 00003000 fc:0f 2201       /usr/lib/libtestcmd.so\n'
+                 f'{self.vb:08x}-{self.vb + RX:08x} r-xp 00000000 fc:0f 2255       /usr/lib/viewUnified2.so\n'
+                 f'{self.vb + RX:08x}-{self.vb + RX + 0x7000:08x} ---p 00ae6000 fc:0f 2255       /usr/lib/viewUnified2.so\n')
+        if self.ob is not None:
+            lines += f'{self.ob:08x}-{self.ob + 0x1494000:08x} r-xp 00000000 fc:0f 2111       /usr/lib/libObj.so\n'
+        return lines.encode()
 
     def region(self, a, n):
         for base, buf in ((self.vb, self.view), (self.tb, self.tc)):
             if base <= a and a + n <= base + len(buf):
                 return buf, a - base
+        if self.ob is not None:
+            ev_base = self.ob + self.ev_page_off
+            if ev_base <= a and a + n <= ev_base + len(self.ev_page):
+                return self.ev_page, a - ev_base
         return None, None
 
     def read(self, a, n):
@@ -353,6 +367,35 @@ for ob in OTHERS:
     rc, out, _ = run_guard(p5, ['install', '/tmp_bt/mlv2/mlv2.req'], (ob / 'mlv2.req').read_bytes(), (ob / 'mlv2_guard_arm').read_bytes())
     check(rc != 0 and 'changed=1' not in out and p5.view == Proc(VB, TB).view and p5.tc == Proc(VB, TB).tc,
           f'guard built for {ob.name} refuses the ILCE-7C FW 2.03 libraries, nothing written ({out.strip().splitlines()[-1] if out.strip() else rc})')
+
+# ---- Zero-touch auto-boot EventManager::push arming (libObj.so mapped) ----
+OB = 0x05D00000
+p_ab = Proc(VB, TB, libobj_base=OB)
+rc, out, att = run_guard(p_ab, ['install', '/tmp_bt/mlv2/mlv2.req'])
+check(rc == 0 and 'INSTALLED' in out and 'AUTO_BOOT armed' in out and not att,
+      'auto-boot with libObj.so: EventManager::push armed')
+ab_entry = struct.unpack_from('<I', p_ab.read(TB + 0x2800 + 12, 4))[0]
+ev_patched = p_ab.read(OB + EV_PUSH_OFF, 16)
+check(ev_patched == bytes.fromhex('dff800f0') + struct.pack('<I', ab_entry) + b'\x00\xbf' * 4,
+      f'EventManager::push patched to ml_hook_auto_boot {ab_entry:#x}')
+rc, out, _ = run_guard(p_ab, ['check', '/tmp_bt/mlv2/mlv2.req'])
+check('STATE hooks=v2 v1_build=-1 shim=shim' in out, 'check with libObj.so after auto-boot install: v2/shim')
+
+# Mismatched EventManager::push bytes: fail-closed (no libObj.so write, Menu hooks still install)
+bad_ev = bytearray(ORIG_EV_PUSH)
+bad_ev[0] ^= 0xFF
+p_bad_ev = Proc(VB, TB, libobj_base=OB, ev_bytes=bytes(bad_ev))
+rc, out, _ = run_guard(p_bad_ev, ['install', '/tmp_bt/mlv2/mlv2.req'])
+check(rc == 0 and 'INSTALLED' in out and 'AUTO_BOOT skipped=ev_mismatch' in out and
+      p_bad_ev.read(OB + EV_PUSH_OFF, 16) == bytes(bad_ev),
+      'auto-boot mismatch: skipped fail-closed, libObj.so untouched, Menu hooks installed')
+
+# --no-auto-boot escape hatch
+p_no_ab = Proc(VB, TB, libobj_base=OB)
+rc, out, _ = run_guard(p_no_ab, ['install', '/tmp_bt/mlv2/mlv2.req', '--no-auto-boot'])
+check(rc == 0 and 'INSTALLED' in out and 'AUTO_BOOT armed' not in out and
+      p_no_ab.read(OB + EV_PUSH_OFF, 16) == ORIG_EV_PUSH,
+      '--no-auto-boot leaves EventManager::push untouched')
 
 print('RESULT', 'FAIL' if fails else 'PASS', len(fails))
 sys.exit(1 if fails else 0)

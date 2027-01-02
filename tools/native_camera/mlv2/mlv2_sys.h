@@ -68,6 +68,15 @@ static inline int ml_affinity(int nr, uint32_t *mask) { /* 241 set, 242 get; cal
     return ml_sc3(nr, 0, 4, (int)mask);
 }
 
+static inline uint32_t ml_uptime_sec(void) {
+    uint32_t ts[2] = {0u, 0u};
+    if (ml_sc3(263 /* SYS_clock_gettime */, 1 /* CLOCK_MONOTONIC */, (int)ts, 0) == 0)
+        return ts[0];
+    if (ml_sc3(78 /* SYS_gettimeofday */, (int)ts, 0, 0) == 0)
+        return ts[0];
+    return 0u;
+}
+
 /* cacheflush maintains only the calling CPU on this kernel (4x Cortex-A5, 3.0.27); flush on each
  * CPU that Linux tasks run on. On the ILCE-7C (exec.coremode=1) CPUs 2 and 3 are held by the
  * camera core's kernel threads: a UI thread pinned there is not scheduled again, so the menu

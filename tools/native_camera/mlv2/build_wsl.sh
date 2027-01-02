@@ -56,6 +56,7 @@ common=(-mthumb -mcpu=cortex-a5 -mfloat-abi=softfp -Os -ffreestanding -fno-built
         -nostartfiles -fno-stack-protector -fomit-frame-pointer -Wall -Wextra -Werror
         -Wno-unused-parameter)
 target_defs=()
+RELOC_EXTRA=()
 if [[ "$TARGET" == "ilce_6400a" ]]; then
     target_defs=(-DMLV2_TARGET_ILCE6400A=1)
     SHIM_LD="$OUT/shim-target.ld"
@@ -83,6 +84,7 @@ elif [[ "$TARGET" == "a7c_203" ]]; then
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
     RELOC_VIEW=0x155f6000u
+    RELOC_EXTRA=(-DMLV2_LIBOBJ_BASE=0x05e18000u)
 elif [[ "$TARGET" == "ilce_7m3" ]]; then
     # VFPv3-D16 is the FPU the CXD90045 kernel requires (E0656); no NEON may reach the camera (E0807).
     target_defs=(-DMLV2_TARGET_ILCE7M3=1 -mfpu=vfpv3-d16)
@@ -128,6 +130,7 @@ fi
     "$D/shim.c" "$D/mlv2_trampoline.S" -o "$OUT/shim.elf"
 "$CC" "${common[@]}" "${target_defs[@]}" -fno-pic -Wl,--build-id=none -T "$OUT/shim-reloc.ld" \
     -DMLV2_SHIM_ADDR="$RELOC_SHIM" -DMLV2_VIEW_BASE="$RELOC_VIEW" \
+    ${RELOC_EXTRA[@]+"${RELOC_EXTRA[@]}"} \
     "$D/shim.c" "$D/mlv2_trampoline.S" -o "$OUT/shim-reloc.elf"
 
 # Core: position-independent. Compile to an object first and reject absolute relocations.

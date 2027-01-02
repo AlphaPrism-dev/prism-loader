@@ -41,7 +41,7 @@ ACTION = (B / 'ActionTest.mod').read_bytes()
 SUBMENU = (B / 'SubmenuTest.mod').read_bytes()
 _, _, TSYMS = extract_elf_text((B / 'test_mod.elf').read_bytes(), expected_code_addr=0)
 
-REF_VIEW, REF_TC = 0x155E6000, 0x05660000
+REF_VIEW, REF_TC, REF_LIBOBJ = 0x155E6000, 0x05660000, 0x05D18000
 VB, TB, OB = 0x15F00000, 0x05800000, 0x05D00000
 RX_FILESZ = 0xAE52D0
 SR, RF, OI = (L.FW203_HOOKS[k]['a7c_203'] for k in ('set_root', 'refresh', 'open_item'))
@@ -70,7 +70,9 @@ shim = bytearray(REQ[shim_off:shim_off + shim_len])
 nrel = struct.unpack_from('<I', REQ, shim_off + shim_len)[0]
 for r in struct.unpack_from(f'<{nrel}I', REQ, shim_off + shim_len + 4):
     off = r & 0x3FFFFFFF
-    w = struct.unpack_from('<I', shim, off)[0] + ((VB - REF_VIEW) if r >> 30 else (TB - REF_TC))
+    kind = r >> 30
+    bias = (TB - REF_TC) if kind == 0 else (VB - REF_VIEW) if kind == 1 else (OB - REF_LIBOBJ)
+    w = struct.unpack_from('<I', shim, off)[0] + bias
     struct.pack_into('<I', shim, off, w & 0xFFFFFFFF)
 entries = [e + (TB - REF_TC) for e in hdr[4:7]]
 JUMP = bytes.fromhex('dff800f0')
@@ -126,6 +128,9 @@ class Cam:
         m.hook_add(uc.UC_HOOK_INTR, self.syscall)
         m.hook_add(uc.UC_HOOK_CODE, self.code)
         self.resume = {}
+        self.stub_ev_push = True
+        self.clock_sec = 22
+        self.mods_mounted = True
 
     def u32(self, a):
         return struct.unpack('<I', self.m.mem_read(a, 4))[0]
@@ -164,7 +169,7 @@ class Cam:
             self.events.append(('ctor', m.reg_read(A.UC_ARM_REG_R0), m.reg_read(A.UC_ARM_REG_R1),
                                 m.reg_read(A.UC_ARM_REG_R2), m.reg_read(A.UC_ARM_REG_R3)))
             self.ret(m.reg_read(A.UC_ARM_REG_R0))
-        elif pc == OB + EV_PUSH:
+        elif pc == OB + EV_PUSH and self.stub_ev_push:
             self.events.append(('push', m.reg_read(A.UC_ARM_REG_R0), m.reg_read(A.UC_ARM_REG_R1), m.reg_read(A.UC_ARM_REG_R2)))
             self.ret(1)
         elif pc in self.resume:
@@ -185,7 +190,7 @@ class Cam:
             m.reg_write(A.UC_ARM_REG_R0, v & 0xFFFFFFFF)
         if n == 5:
             path, flags = self.cstr(r[0]), r[1]
-            is_dir = path in ('/tmp_bt/mods', '/tmp_bt/mods/')
+            is_dir = self.mods_mounted and path in ('/tmp_bt/mods', '/tmp_bt/mods/')
             if path in self.files or is_dir or (flags & 0x40):
                 if flags & 0x40 and path not in self.files:
                     self.files[path] = b''
@@ -247,6 +252,9 @@ class Cam:
             out(0)
         elif n == 242:
             m.mem_write(r[2], struct.pack('<I', 1))
+            out(0)
+        elif n == 263:
+            m.mem_write(r[1], struct.pack('<II', self.clock_sec, 0))
             out(0)
         else:
             print('unhandled syscall', n)
@@ -479,6 +487,79 @@ check(cam4.u32(sbase + TSYMS['t_counter']) == 0x1101 and bytes(cam4.m.mem_read(T
 cam4.texts.clear()
 cam4.call(VB + OI, MENU, cam4.leaf(0))
 check(any(t == 'Mods' for o, t in cam4.texts if o == TITLE) and cam4.native_refresh == 2, 'Back returns to the Mods list')
+
+# ---- 10. zero-touch cold boot via one-shot EventManager::push hook (no MENU press) ----
+ORIG_EV_PUSH = bytes.fromhex('2de9f04184b0044602af08460d461646')
+auto_mod = bytearray(TESTMOD)
+flags = struct.unpack_from('<I', auto_mod, 8)[0] | 8  # SMOD_V2_FLAG_AUTO_ON
+struct.pack_into('<I', auto_mod, 8, flags)
+cam5 = Cam({'/tmp_bt/mods/TestMod.mod': bytes(auto_mod)})
+cam5.stub_ev_push = False
+ab_entry = struct.unpack_from('<I', shim, 12)[0]
+ev_va = OB + EV_PUSH
+# Patch EventManager::push as mlv2_guard does, and put an epilogue at ev_va + 16
+# that cleans up the replayed prologue (sub sp,#16; push {r4-r8,lr}) and returns 0x5A.
+cam5.m.mem_write(ev_va, JUMP + struct.pack('<I', ab_entry) + b'\x00\xbf' * 4)
+# At ev_va + 16: movs r0, #0x5a; add sp, #16; pop.w {r4, r5, r6, r7, r8, pc}
+cam5.m.mem_write(ev_va + 16, bytes.fromhex('5a2004b0bde8f081'))
+res1 = cam5.call(ev_va, 0x3E000100, 0x3E000200, 1)
+check(res1 == 0x5A, f'auto-boot first EventManager::push returned {res1:#x} (expected 0x5a)')
+check(bytes(cam5.m.mem_read(ev_va, 16)) == ORIG_EV_PUSH,
+      'auto-boot restored original 16-byte EventManager::push prologue')
+check('core_load' in cam5.log() and 'auto_on' in cam5.log(),
+      f'auto-boot loaded core.bin and ran AUTO_ON without MENU ({cam5.log().strip()})')
+ab_base = cam5.mod_base()
+check(cam5.u32(ab_base + TSYMS['t_counter']) == 1 and bytes(cam5.m.mem_read(TARGETS + 0x100, 12)) != ORIG12,
+      'AUTO_ON mod started and installed its hook before MENU was ever pressed')
+# Second invocation of ml_hook_auto_boot (simulating concurrent race) is a no-op and still replays.
+res2 = cam5.call(ab_entry & ~1, 0x3E000100, 0x3E000200, 1)
+check(res2 == 0x5A and cam5.u32(ab_base + TSYMS['t_counter']) == 1,
+      'second ml_hook_auto_boot entry is a no-op (no double auto_on)')
+# Subsequent first MENU press attaches Mods tab cleanly and keeps the AUTO_ON mod ON (not double-toggled).
+cam5.open_mods()
+cam5.refresh()
+check(cam5.u32(cam5.root + 8) == 7 and cam5.u32(ab_base + TSYMS['t_counter']) == 1 and
+      (ROWS + VALUE, 'ON') in cam5.texts,
+      'subsequent MENU open attaches Mods tab and keeps AUTO_ON mod ON without double-toggle')
+
+# ---- 11. delayed SD-mount retry (1 Hz throttle -> restores EventManager::push & starts AUTO_ON once mounted) ----
+cam6 = Cam({'/tmp_bt/mods/TestMod.mod': bytes(auto_mod)})
+cam6.files.pop('/tmp_bt/mlv2/sd-managed', None)
+cam6.stub_ev_push = False
+cam6.mods_mounted = False
+cam6.clock_sec = 22
+ev_patch = JUMP + struct.pack('<I', ab_entry) + b'\x00\xbf' * 4
+cam6.m.mem_write(ev_va, ev_patch)
+cam6.m.mem_write(ev_va + 16, bytes.fromhex('5a2004b0bde8f081'))
+check(cam6.call(ev_va, 0x3E000100, 0x3E000200, 1) == 0x5A, 'delayed-SD probe 1 returned 0x5a')
+check(bytes(cam6.m.mem_read(ev_va, 16)) == ev_patch and 'auto_on' not in cam6.log(),
+      'unmounted SD: EventManager::push stays armed, no premature auto_on')
+cam6.mods_mounted = True
+# Same second (clock_sec == 22): 1 Hz throttle skips probe without restoring.
+check(cam6.call(ev_va, 0x3E000100, 0x3E000200, 1) == 0x5A and bytes(cam6.m.mem_read(ev_va, 16)) == ev_patch,
+      '1 Hz throttle skips retry within the same second')
+# Next second (clock_sec == 23): probe sees mounted dir, restores EventManager::push, runs AUTO_ON.
+cam6.clock_sec = 23
+check(cam6.call(ev_va, 0x3E000100, 0x3E000200, 1) == 0x5A, 'delayed-SD retry at t+1s returned 0x5a')
+check(bytes(cam6.m.mem_read(ev_va, 16)) == ORIG_EV_PUSH and 'auto_on' in cam6.log(),
+      'delayed-SD retry restored EventManager::push and started AUTO_ON mod')
+ab6_base = cam6.mod_base()
+check(cam6.u32(ab6_base + TSYMS['t_counter']) == 1, 'delayed-SD AUTO_ON mod ran on() once')
+
+# ---- 12. early MENU press while auto-boot is still retrying restores EventManager::push cleanly ----
+cam7 = Cam({'/tmp_bt/mods/TestMod.mod': bytes(auto_mod)})
+cam7.files.pop('/tmp_bt/mlv2/sd-managed', None)
+cam7.stub_ev_push = False
+cam7.mods_mounted = False
+cam7.clock_sec = 22
+cam7.m.mem_write(ev_va, ev_patch)
+cam7.m.mem_write(ev_va + 16, bytes.fromhex('5a2004b0bde8f081'))
+cam7.call(ev_va, 0x3E000100, 0x3E000200, 1)
+check(bytes(cam7.m.mem_read(ev_va, 16)) == ev_patch, 'early-MENU setup: EventManager::push still armed')
+cam7.mods_mounted = True
+cam7.open_mods()
+check(bytes(cam7.m.mem_read(ev_va, 16)) == ORIG_EV_PUSH and cam7.u32(cam7.root + 8) == 7,
+      'early MENU press restored EventManager::push before loading mods and attached Mods tab')
 
 print('core log:', cam.log().replace('\n', ' | '))
 print('RESULT', 'FAIL' if fails else 'PASS', len(fails))
