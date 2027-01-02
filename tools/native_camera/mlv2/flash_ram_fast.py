@@ -1,7 +1,7 @@
 """Multi-body fast resilient RAM-only uploader & hot-reloader for Sony BIONZ X (MSC -> 054C:0336).
 
 Generalizes flash_a7c_fast.py across BIONZ X bodies (a7c_203, a7c, ilce_7m3, ilce_6400, ilce_6400a,
-ilce_7rm4a, a6100, zv_e10, ilce_7rm3a) while preserving every hardened single-session reliability
+ilce_7rm4, ilce_7rm4a, a6100, zv_e10, ilce_7rm3a) while preserving every hardened single-session reliability
 and safety invariant:
 - Separate child process (--enter-only) for MSC -> 054C:0336 so 054C:0336 opens in a clean libusb context.
 - Linux kernel usb-storage driver detach before claiming MSC/Senser interfaces.
@@ -82,6 +82,8 @@ _TARGET_ALIASES = {
     "a7m3": "ilce_7m3",
     "a7m3_404": "ilce_7m3",
     "a7iii": "ilce_7m3",
+    "a7rm4": "ilce_7rm4",
+    "a7r4": "ilce_7rm4",
     "a7rm4a": "ilce_7rm4a",
     "a7rm3a": "ilce_7rm3a",
     "zve10": "zv_e10",
@@ -103,6 +105,7 @@ _STAGE_DIRS = {
     "ilce_7m3": ROOT / "artifacts/tests/ilce_7m3_stage_a_filmsim",
     "ilce_6400": ROOT / "artifacts/tests/ilce_6400_stage_a_filmsim",
     "ilce_6400a": ROOT / "artifacts/tests/ilce_6400a_stage_a_filmsim",
+    "ilce_7rm4": ROOT / "artifacts/tests/ilce_7rm4_stage_a_filmsim",
     "ilce_7rm4a": ROOT / "artifacts/tests/ilce_7rm4a_stage_a_filmsim",
     "a6100": ROOT / "artifacts/tests/a6100_stage_a_filmsim",
     "zv_e10": ROOT / "artifacts/tests/zv_e10_stage_a_filmsim",
@@ -137,6 +140,8 @@ def resolve_flash_config(target: str = "a7c_203") -> TargetFlashConfig:
         "ilce_7rm3a": "ilce_7m3",
     }.get(tid, tid)
     msc_pid = _profile_pid(profile_id, "mass_storage") or _profile_pid(profile_id, "stock_0ca8")
+    if msc_pid is None and tid == "ilce_7rm4":
+        msc_pid = 0x0CCA
     if msc_pid is None and tid == "ilce_7rm4a":
         msc_pid = 0x0D9D
     pc_pid = _profile_pid(profile_id, "pc_remote")
@@ -158,7 +163,7 @@ STAGE_DIR = DEFAULT_CFG.stage_dir
 PROGRESS_FILE = STAGE_DIR / "flash_progress.json"
 DEFAULT_MOD = DEFAULT_CFG.default_mod
 USB_SWITCH_BIN = DEFAULT_CFG.usb_switch_bin or (ROOT / "artifacts/tests/usb_pc_remote_a7c_203/usb_pc_remote_arm")
-KNOWN_MSC_PIDS = (0x0D29, 0x0C02, 0x0CA8, 0x0F0F, 0x0D9D)
+KNOWN_MSC_PIDS = (0x0D29, 0x0C02, 0x0CA8, 0x0F0F, 0x0CCA, 0x0D9D)
 KNOWN_PC_REMOTE_PIDS = (0x0D2B, 0x0CAA, 0x0D9F, 0x0C34)
 
 

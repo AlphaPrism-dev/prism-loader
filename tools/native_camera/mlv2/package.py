@@ -11,13 +11,13 @@ sys.path.insert(0, str(root))
 from tools.research.pack_mod import extract_elf_text, fnv1a_32  # noqa: E402
 
 SHIM_CAP = 2048
-SHIM_MOVE, VIEW_MOVE = 0x1000, 0x10000      # shim-reloc.elf: shim and view base moved by these
+SHIM_MOVE, VIEW_MOVE, LIBOBJ_MOVE = 0x1000, 0x10000, 0x100000  # shim-reloc.elf moves
 CORE_MAGIC, CORE_VERSION, CORE_MAX = 0x52434C4D, 2, 64 * 1024
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("out", type=Path)
 parser.add_argument("--target", choices=("ilce_6400", "ilce_6400a", "a6100", "ilce_6100", "a7c", "ilce_7c", "a7c_203", "ilce_7c_203", "ilce_7m3",
-                                        "ilce_7rm3a", "ilce_7rm4a", "zv_e10"), default="ilce_6400")
+                                        "ilce_7rm3a", "ilce_7rm4", "ilce_7rm4a", "zv_e10"), default="ilce_6400")
 args = parser.parse_args()
 out = args.out
 SHIM_ADDR = 0x05D76800 if args.target == "ilce_6400a" else 0x05662800
@@ -44,6 +44,8 @@ for off in range(0, len(shim), 4):
         relocs.append(off)
     elif delta == VIEW_MOVE:
         relocs.append(off | 1 << 30)
+    elif delta == LIBOBJ_MOVE:
+        relocs.append(off | 2 << 30)
     else:
         raise SystemExit(f"shim word {off:#x} differs by {delta:#x}; not a relocatable address")
 
@@ -59,8 +61,9 @@ info = {
     "target": target_id,
     "shim": {"addr": hex(shim_addr), "bytes": len(shim), "cap": SHIM_CAP, "fnv1a_32": hex(fnv1a_32(shim)),
              "sha256": hashlib.sha256(shim).hexdigest(), "entries": {k: hex(v) for k, v in entries.items()},
-             "relocs": {"testcmd": [hex(r) for r in relocs if not r >> 30],
-                        "view": [hex(r & 0x3FFFFFFF) for r in relocs if r >> 30]}},
+             "relocs": {"testcmd": [hex(r) for r in relocs if (r >> 30) == 0],
+                        "view": [hex(r & 0x3FFFFFFF) for r in relocs if (r >> 30) == 1],
+                        "libobj": [hex(r & 0x3FFFFFFF) for r in relocs if (r >> 30) == 2]}},
     "core": {"bytes": len(core), "file_bytes": len(core_bin), "fnv1a_32": hex(fnv1a_32(core)),
              "sha256": hashlib.sha256(core_bin).hexdigest()},
 }
@@ -70,7 +73,7 @@ print(json.dumps(info, indent=2))
 # Guard request (ML2Q v1): v2 hook entries plus the hook entries of every known v1 build, so an
 # "upgrade" recognizes whichever v1 loader is resident. Triples come from the v1 install requests
 # (header words 5..7) and are re-checked against those files when they are present.
-if args.target in ("ilce_6400a", "a6100", "ilce_6100", "a7c", "ilce_7c", "a7c_203", "ilce_7c_203", "ilce_7m3", "ilce_7rm3a", "ilce_7rm4a", "zv_e10"):
+if args.target in ("ilce_6400a", "a6100", "ilce_6100", "a7c", "ilce_7c", "a7c_203", "ilce_7c_203", "ilce_7m3", "ilce_7rm3a", "ilce_7rm4", "ilce_7rm4a", "zv_e10"):
     V1_BUILDS = {
         "none": ((0, 0, 0), None),
     }

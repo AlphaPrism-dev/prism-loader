@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build Mod Loader v2. RX100M7 uses its released Phase B core.
-# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203|ilce_7m3|ilce_7rm3a|ilce_7rm4a|zv_e10|rx100m7] [--phase-b-archive FILE]
+# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203|ilce_7m3|ilce_7rm3a|ilce_7rm4|ilce_7rm4a|zv_e10|rx100m7] [--phase-b-archive FILE]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 usage() {
-    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203|ilce_7m3|ilce_7rm3a|ilce_7rm4a|zv_e10|rx100m7]"
+    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|a7c_203|ilce_7m3|ilce_7rm3a|ilce_7rm4|ilce_7rm4a|zv_e10|rx100m7]"
     echo "  rx100m7 selects DSC-RX100M7 1.00 (29110_03.2021050601) and requires --phase-b-archive FILE."
 }
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
@@ -56,6 +56,7 @@ common=(-mthumb -mcpu=cortex-a5 -mfloat-abi=softfp -Os -ffreestanding -fno-built
         -nostartfiles -fno-stack-protector -fomit-frame-pointer -Wall -Wextra -Werror
         -Wno-unused-parameter)
 target_defs=()
+RELOC_EXTRA=()
 if [[ "$TARGET" == "ilce_6400a" ]]; then
     target_defs=(-DMLV2_TARGET_ILCE6400A=1)
     SHIM_LD="$OUT/shim-target.ld"
@@ -83,6 +84,7 @@ elif [[ "$TARGET" == "a7c_203" ]]; then
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
     RELOC_VIEW=0x155f6000u
+    RELOC_EXTRA=(-DMLV2_LIBOBJ_BASE=0x05e18000u)
 elif [[ "$TARGET" == "ilce_7m3" ]]; then
     # VFPv3-D16 is the FPU the CXD90045 kernel requires (E0656); no NEON may reach the camera (E0807).
     target_defs=(-DMLV2_TARGET_ILCE7M3=1 -mfpu=vfpv3-d16)
@@ -100,6 +102,14 @@ elif [[ "$TARGET" == "ilce_7rm3a" ]]; then
 elif [[ "$TARGET" == "zv_e10" ]]; then
     # ZV-E10 2.02 (E2770): ILCE-6400 reference bases, guard and core relocate for the live layout.
     target_defs=(-DMLV2_TARGET_ZVE10=1)
+    SHIM_LD="$D/shim.ld"
+    sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
+    RELOC_SHIM=0x05663800u
+    RELOC_VIEW=0x155f6000u
+elif [[ "$TARGET" == "ilce_7rm4" ]]; then
+    # ILCE-7RM4 1.20 (E2600001): ILCE-6400 menu code at 1.20 offsets, ILCE-6400 reference bases.
+    # CXD90045 Cortex-A5 FPU rule: VFP allowed, no NEON.
+    target_defs=(-DMLV2_TARGET_ILCE7RM4=1 -mfpu=vfpv3-d16)
     SHIM_LD="$D/shim.ld"
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
@@ -128,6 +138,7 @@ fi
     "$D/shim.c" "$D/mlv2_trampoline.S" -o "$OUT/shim.elf"
 "$CC" "${common[@]}" "${target_defs[@]}" -fno-pic -Wl,--build-id=none -T "$OUT/shim-reloc.ld" \
     -DMLV2_SHIM_ADDR="$RELOC_SHIM" -DMLV2_VIEW_BASE="$RELOC_VIEW" \
+    ${RELOC_EXTRA[@]+"${RELOC_EXTRA[@]}"} \
     "$D/shim.c" "$D/mlv2_trampoline.S" -o "$OUT/shim-reloc.elf"
 
 # Core: position-independent. Compile to an object first and reject absolute relocations.
@@ -157,7 +168,7 @@ python3 tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
 # The joint debugger package invokes this separate worker in the background.
 # Only the matching archive can supply executable code to it.
 if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "a7c_203" && "$TARGET" != "ilce_7m3" && "$TARGET" != "ilce_7rm3a" && "$TARGET" != "zv_e10" && ( "$TARGET" != "a6100" || -f "mods/ilce_6100/PhotonBin6MP.mod" ) ]]; then
-    if [[ "$TARGET" == "ilce_6400" || "$TARGET" == "a6100" || "$TARGET" == "ilce_7rm4a" || -f "mods/ilce_6400a/MenuTouchFull.mod" ]]; then
+    if [[ "$TARGET" == "ilce_6400" || "$TARGET" == "a6100" || "$TARGET" == "ilce_7rm4" || "$TARGET" == "ilce_7rm4a" || -f "mods/ilce_6400a/MenuTouchFull.mod" ]]; then
         mkdir "$OUT/companion" "$OUT/card"
         "$CC" -DMLV2_BARE_ARM -nostdlib -static -O2 -ffreestanding -fno-builtin \
             -fno-tree-loop-distribute-patterns -Wall -Wextra -Werror \
@@ -184,8 +195,8 @@ if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "a7c_
                 -o "$OUT/companion/mlv2_guard_compact.elf"
             arm-linux-gnueabi-strip -s "$OUT/companion/mlv2_guard_compact.elf"
         fi
-        # ILCE-7RM4A (E0828): packaged below, once its demo mods are built.
-        if [[ "$TARGET" != "ilce_7rm4a" ]]; then
+        # ILCE-7RM4 / ILCE-7RM4A: packaged below, once its demo mods are built.
+        if [[ "$TARGET" != "ilce_7rm4" && "$TARGET" != "ilce_7rm4a" ]]; then
             python3 -m tools.research.package_mlv2_sd --build "$OUT" --target "$TARGET"
         fi
     fi
@@ -208,7 +219,7 @@ python3 -m tools.research.pack_mod_v2 --elf "$OUT/test_mod.elf" --name "Submenu 
 
 # ILCE-7M3: hookless diagnostic mods (E0807) and a NEON check on everything that runs inside im.elf.
 # The ILCE-7RM3A (E2768) and ILCE-7RM4A (E0828) builds get the same mods and check.
-if [[ "$TARGET" == "ilce_7m3" || "$TARGET" == "ilce_7rm3a" || "$TARGET" == "ilce_7rm4a" ]]; then
+if [[ "$TARGET" == "ilce_7m3" || "$TARGET" == "ilce_7rm3a" || "$TARGET" == "ilce_7rm4" || "$TARGET" == "ilce_7rm4a" ]]; then
     "$CC" "${common[@]}" "${target_defs[@]}" -fpie -fvisibility=hidden -c "$D/hello_mod.c" -o "$OUT/hello_mod.o"
     arm-linux-gnueabi-ld --build-id=none -T "$D/mod_v2.ld" "$OUT/hello_mod.o" -o "$OUT/hello_mod.elf"
     python3 -m tools.research.pack_mod_v2 --elf "$OUT/hello_mod.elf" --name "Hello A7M3" \
@@ -229,8 +240,8 @@ if [[ "$TARGET" == "ilce_7m3" || "$TARGET" == "ilce_7rm3a" || "$TARGET" == "ilce
     done
 fi
 
-# ILCE-7RM4A SD package (E0828): MLV2.TAR with the guard, core and the three demo mods, and the worker
+# ILCE-7RM4 / ILCE-7RM4A SD package: MLV2.TAR with the guard, core and the three demo mods, and the worker
 # with its digest pinned.
-if [[ "$TARGET" == "ilce_7rm4a" && -d "$OUT/companion" ]]; then
-    python3 -m tools.research.package_mlv2_sd --build "$OUT" --target ilce_7rm4a
+if [[ ( "$TARGET" == "ilce_7rm4" || "$TARGET" == "ilce_7rm4a" ) && -d "$OUT/companion" ]]; then
+    python3 -m tools.research.package_mlv2_sd --build "$OUT" --target "$TARGET"
 fi

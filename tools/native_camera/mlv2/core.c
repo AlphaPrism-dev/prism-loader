@@ -108,7 +108,7 @@ typedef struct {
 
 #if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
     !defined(MLV2_TARGET_A7C_203) && !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && \
-    !defined(MLV2_TARGET_ZVE10) && !defined(MLV2_TARGET_ILCE7RM4A)
+    !defined(MLV2_TARGET_ZVE10) && !defined(MLV2_TARGET_ILCE7RM4) && !defined(MLV2_TARGET_ILCE7RM4A)
 /* ---- CTX_VERSION 2 layout (mlv2-layout-build-4 on ILCE-6400, for live upgrade) ---- */
 #define V2_MAX_MODS  12u
 #define V2_MAX_PAGES 2u
@@ -254,6 +254,11 @@ static int mtl_present(void) {
 #if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_A7C_203) || \
     defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10)
     return 0;   /* a6100/a7c have no v1 ModsTabLook hook; always use the sixth tab's icon */
+#elif defined(MLV2_TARGET_ILCE7RM4)    /* ModsTabLook */
+    /* ILCE-7RM4 1.20: alcor index lookup at libObj.so + 0x7f2d86 (ModsTabLook --target ilce_7rm4, E2600001).
+     * The SMOD v2 hook writes ldr.w pc, [pc] there. */
+    if (!core_libobj_ok) return 0;
+    return *(volatile uint32_t *)(REF_LIBOBJ_BASE + 0x7f2d86u + 2u + core_libobj_bias) == 0xf000f8dfu;
 #elif defined(MLV2_TARGET_ILCE7RM4A)   /* ModsTabLook */
     /* ILCE-7RM4A 1.13: the 8.2.5.7 lookup at libObj.so + 0x85fbde (ModsTabLook --target ilce_7rm4a, E0829).
      * The SMOD v2 hook writes ldr.w pc, [pc] there. */
@@ -1076,7 +1081,36 @@ static void sd_acknowledge_stop(const Ctx *c) {
 }
 
 static uint32_t core_before_set_root(uint32_t menu, uint32_t root_addr) {
-    (void)menu;
+    if (!menu && root_addr == 1u) {
+        /* Auto-boot readiness probe (no mod starts yet): return 1 once mod storage is available. */
+        Ctx *c = ctx_get();
+        if (!c || sd_disabled(c)) return 1u;
+        int managed = ml_open(MLV2_SD_MANAGED, ML_O_RDONLY);
+        if (managed >= 0) { ml_close(managed); return 1u; }
+        const char *dirs = "/mnt/mmca1/mods\0/media/mmca1/mods\0/mnt/sd/mods\0/tmp_bt/mods\0";
+        for (const char *d = dirs; *d; ) {
+            int fd = ml_open(d, ML_O_RDONLY | ML_O_DIRECTORY);
+            if (fd >= 0) { ml_close(fd); return 1u; }
+            while (*d) d++;
+            d++;
+        }
+        return 0u;
+    }
+    if (!menu && !root_addr) {
+        Ctx *c = ctx_get();
+        if (!c || sd_disabled(c)) return 0;
+        rescan(c);
+        for (uint32_t i = 0; i < c->mod_count; i++) {
+            Mod *m = &c->mods[i];
+            if (m->present != 3) continue;
+            m->present = 1;
+            if (!m->enabled && !m->invalid) {
+                toggle_arg(m, is_action(m) ? 2 : 1);
+                ml_log("auto_on", m->enabled ? m->addr : 0u);
+            }
+        }
+        return 0;
+    }
     Node *root = (Node *)root_addr;
     if (!root || root_addr < 0x00100000u || (root->child_count != 6 && root->child_count != 7)) return root_addr;
     if (!root->vtable || (uint32_t)root->vtable < 0x00100000u || !root->children ||
@@ -1198,6 +1232,12 @@ static const char *state_text_top(const Mod *m) {
 #define REF_OP_NEW       (REF_LIBOBJ_BASE + 0x00108e0cu)
 #define REF_EV_CTOR      (REF_LIBOBJ_BASE + 0x008a01e9u)
 #define REF_EVMGR_PUSH   (REF_LIBOBJ_BASE + 0x008a1795u)
+#elif defined(MLV2_TARGET_ILCE7RM4)
+/* libObj.so 5b3a17ca... (ILCE-7RM4 1.20, E2600001): g_pEvtMgr .bss, _Znwj ARM PLT entry, Event::Event, EventManager::push. */
+#define REF_EVMGR_DIRECT (REF_LIBOBJ_BASE + 0x145ed18u)
+#define REF_OP_NEW       (REF_LIBOBJ_BASE + 0x00108d58u)
+#define REF_EV_CTOR      (REF_LIBOBJ_BASE + 0x0089b145u)
+#define REF_EVMGR_PUSH   (REF_LIBOBJ_BASE + 0x0089c6f1u)
 #elif defined(MLV2_TARGET_ILCE7RM4A)
 /* libObj.so a73444c6... (ILCE-7RM4A 1.13, E0828): g_pEvtMgr .bss, _Znwj ARM PLT entry, Event::Event, EventManager::push. */
 #define REF_EVMGR_DIRECT (REF_LIBOBJ_BASE + 0x1471148u)
@@ -1233,7 +1273,7 @@ static int post_menu_key(Ctx *c) {
     uint32_t evmgr_push = REF_EVMGR_PUSH;
 #if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_A7C_203) || \
     defined(MLV2_TARGET_ILCE7M3) || defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10) || \
-    defined(MLV2_TARGET_ILCE7RM4A)
+    defined(MLV2_TARGET_ILCE7RM4) || defined(MLV2_TARGET_ILCE7RM4A)
     (void)c;
     uint32_t mgr = *(volatile uint32_t *)(REF_EVMGR_DIRECT + b);
 #elif defined(MLV2_TARGET_ILCE6400A)
@@ -1448,7 +1488,7 @@ static void patch_code_words(uint32_t addr, const uint8_t *src, uint32_t len) {
 
 static int hooks_revert(Mod *m, uint32_t upto) {
     int failed = 0;
-    for (uint32_t h = 0; h < upto; h++) {
+    for (uint32_t h = upto; h-- > 0; ) {
         Hook *hk = &m->hooks[h];
         void *target = (void *)hk->target;
         if (!ml_memcmp(target, hk->orig, hk->size)) continue;
@@ -1976,7 +2016,7 @@ int core_init(ShimState *s) {
     if (c && (c->magic != CTX_MAGIC || c->version != CTX_VERSION)) {
 #if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
     !defined(MLV2_TARGET_A7C_203) && !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && \
-    !defined(MLV2_TARGET_ZVE10) && !defined(MLV2_TARGET_ILCE7RM4A)
+    !defined(MLV2_TARGET_ZVE10) && !defined(MLV2_TARGET_ILCE7RM4) && !defined(MLV2_TARGET_ILCE7RM4A)
         if (c->magic == CTX_MAGIC && c->version == 2u) {
             V2Ctx *v2 = (V2Ctx *)c;
             if (v2->mod_count > V2_MAX_MODS) { ml_log("core_refuse", v2->version); return -1; }
