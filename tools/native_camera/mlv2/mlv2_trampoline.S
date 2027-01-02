@@ -47,6 +47,11 @@
 #define HOOK_SET_ROOT_OFF  0x861ee8
 #define HOOK_REFRESH_OFF   0x862320
 #define HOOK_OPEN_ITEM_OFF 0x86292c
+#elif defined(MLV2_TARGET_ILCE7RM4)
+/* ILCE-7RM4 1.20 (E2600001): initMenuDataForList, row draw and openLevel2Popup, ILCE-6400 code. */
+#define HOOK_SET_ROOT_OFF  0x6d7ab4
+#define HOOK_REFRESH_OFF   0x6d7ef8
+#define HOOK_OPEN_ITEM_OFF 0x6d84bc
 #elif defined(MLV2_TARGET_ILCE7RM4A)
 /* ILCE-7RM4A 1.13 (E0828): initMenuDataForList, row draw and openLevel2Popup, ILCE-6400 code. */
 #define HOOK_SET_ROOT_OFF  0x6e22e4

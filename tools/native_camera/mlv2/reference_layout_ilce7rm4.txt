@@ -1,0 +1,30 @@
+# ILCE-7RM4 (FW 1.20, build 39110_04.2020071501) offline ELF-derived reference layout for Mod Loader v2
+# SMOD v2 RLC1 relocation (E2600001). Each library's RX/RW/anon-BSS span matches the exact PT_LOAD extents
+# of the unpacked 1.20 ELF binaries; the base addresses are non-overlapping linker coordinates (not a live
+# /proc/<im.elf>/maps capture) chosen to stay disjoint from Sony key/touch event codes (0x1101xxxx, 0x150xxxxx).
+# At runtime, core.bin relocates every RLC1 word against the live /proc/self/maps of im.elf.
+04030000-04032000 r-xp 00000000 00:00 0 /usr/lib/libbackup.so
+04032000-04039000 ---p 00002000 00:00 0 /usr/lib/libbackup.so
+04039000-0403a000 rw-p 00001000 00:00 0 /usr/lib/libbackup.so
+05660000-05663000 r-xp 00000000 00:00 0 /usr/lib/libtestcmd.so
+05663000-0566a000 ---p 00003000 00:00 0 /usr/lib/libtestcmd.so
+0566a000-0566b000 rw-p 00002000 00:00 0 /usr/lib/libtestcmd.so
+05771000-0578b000 r-xp 00000000 00:00 0 /usr/lib/libSysDef.so
+0578b000-05793000 ---p 0001a000 00:00 0 /usr/lib/libSysDef.so
+05793000-05a85000 rw-p 0001a000 00:00 0 /usr/lib/libSysDef.so
+0614e000-07474000 r-xp 00000000 00:00 0 /usr/lib/libObj.so
+07474000-0747c000 ---p 01326000 00:00 0 /usr/lib/libObj.so
+0747c000-07575000 rw-p 01326000 00:00 0 /usr/lib/libObj.so
+07575000-075b4000 rw-p 00000000 00:00 0
+078b9000-084ff000 r-xp 00000000 00:00 0 /usr/lib/libmpr.so
+084ff000-08507000 ---p 00c46000 00:00 0 /usr/lib/libmpr.so
+08507000-08532000 rw-p 00c46000 00:00 0 /usr/lib/libmpr.so
+08532000-08e00000 rw-p 00000000 00:00 0
+1403a000-14a04000 r-xp 00000000 00:00 0 /usr/lib/viewUnified2.so
+14a04000-14a0c000 ---p 009ca000 00:00 0 /usr/lib/viewUnified2.so
+14a0c000-14be2000 rw-p 009ca000 00:00 0 /usr/lib/viewUnified2.so
+14be2000-14c6a000 rw-p 00000000 00:00 0
+16000000-16dcd000 r-xp 00000000 00:00 0 /usr/lib/CautionConfig.so
+16dcd000-16dd5000 ---p 00dcd000 00:00 0 /usr/lib/CautionConfig.so
+16dd5000-16efe000 rw-p 00dcd000 00:00 0 /usr/lib/CautionConfig.so
+16efe000-17004000 rw-p 00000000 00:00 0

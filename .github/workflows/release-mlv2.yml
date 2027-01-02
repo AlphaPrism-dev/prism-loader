@@ -43,12 +43,12 @@ jobs:
       - name: Install Python dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
 
-      - name: Build all 9 ARMv7 targets and validate contracts
+      - name: Build all 10 ARMv7 targets and validate contracts
         run: |
           set -euo pipefail
           STAGE="$RUNNER_TEMP/mlv2-release"
           mkdir -p "$STAGE/targets"
-          TARGETS=(ilce_6400 ilce_6400a a6100 a7c a7c_203 ilce_7m3 ilce_7rm3a ilce_7rm4a zv_e10)
+          TARGETS=(ilce_6400 ilce_6400a a6100 a7c a7c_203 ilce_7m3 ilce_7rm3a ilce_7rm4 ilce_7rm4a zv_e10)
           for tgt in "${TARGETS[@]}"; do
             echo "=== Building mlv2 target: $tgt ==="
             OUT="$RUNNER_TEMP/mlv2-build-$tgt"

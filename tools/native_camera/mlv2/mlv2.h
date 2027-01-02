@@ -106,6 +106,19 @@
 #define MLV2_MENU_REFRESH_OFF 0x8629f8u
 #define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xe4fb10u)   /* end of .bss (0xda7230 + 0xa88e0) */
 #define MLV2_REF_SHIM_ADDR    0x05662800u
+#elif defined(MLV2_TARGET_ILCE7RM4)
+/* ILCE-7RM4 1.20, build 39110_04.2020071501 (viewUnified2.so 62a1c219..., E2600001, ilce7rm4_layout.py):
+ * the ILCE-6400 PAS_MenuListTab code; the hooked functions are instruction-identical to the ILCE-6400
+ * 2.00 ones and the PAS_MenuListTab / PAS_BtnPopup members are the ILCE-6400 ones (default block below).
+ * ILCE-6400 reference bases; the guard and the core take the live bases from /proc/<pid>/maps. */
+#define MLV2_REF_VIEW_BASE    0x155e6000u
+#define MLV2_REF_TESTCMD_BASE 0x05660000u
+#define MLV2_SET_TEXT_OFF     0x1751a8u   /* GEN_Label::setTextDirect@plt (Thumb veneer) */
+#define MLV2_SET_MODE_OFF     0x17be2cu   /* ux::wgtsys::Widget::setMode@plt (Thumb veneer) */
+/* PAS_MenuListTab refresh(menu): open_item hook + 0xcc as on the ILCE-6400; calls the row draw 0x6d7ef8. */
+#define MLV2_MENU_REFRESH_OFF 0x6d8588u
+#define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xc2fdc8u)   /* end of .bss (0xba7820 + 0x885a8) */
+#define MLV2_REF_SHIM_ADDR    0x05662800u
 #elif defined(MLV2_TARGET_ILCE7RM4A)
 /* ILCE-7RM4A 1.13, build 39103_07.2026013101 (viewUnified2.so d838dd8d..., E0828, ilce7rm4a_layout.py):
  * the ILCE-6400 PAS_MenuListTab code; the hooked functions are instruction-identical to the ILCE-6400
